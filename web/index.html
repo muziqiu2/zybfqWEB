@@ -1,58 +1,74 @@
 <!DOCTYPE HTML>
 <html lang="zh-CN">
-	<head>
-		<title>自由播放器 - 已停止维护</title>
-		<meta name="description" content="自由播放器已停止维护更新，请使用 SyncTV 获得更好的异地恋观影体验。">
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
-		<link rel="stylesheet" href="../assets/css/main.css" />
-		<noscript><link rel="stylesheet" href="../assets/css/noscript.css" /></noscript>
-		<link rel="stylesheet" href="https://cdn-jsdelivr.mofashi.ltd/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
-	</head>
-	<body class="is-preload">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>自由播放器已停止维护 · 请使用 SyncTV</title>
+	<meta name="description" content="自由播放器已停止开发与更新，感谢一路陪伴。请前往 SyncTV 继续同步观影。">
+	<meta name="robots" content="noindex, follow">
+	<link rel="canonical" href="https://zybfq.mofashi.ltd/web/">
+	<link rel="icon" href="../assets/img/favicon-64.png" type="image/png">
+	<link rel="stylesheet" href="../assets/css/site.css">
+	<meta name="theme-color" content="#ffffff">
+</head>
+<body>
 
-		<!-- 页眉 -->
-			<header id="header" style="padding-top: 2em;">
-				<div class="content">
-					<h1><a>自由播放器</a></h1>
-					<p style="font-size: 1.3em; color: #ff6b6b;">
-						<i class="bi bi-exclamation-triangle"></i> 
-						已停止维护更新
-					</p>
-					<p style="font-size: 1em; line-height: 1.8;">
-						感谢大家一直以来对自由播放器的支持与陪伴。<br />
-						由于维护精力有限，自由播放器已停止开发与更新。<br />
-						为了获得更好的观影体验，请移步至全新升级的
-					</p>
-					<ul class="actions" style="margin-top: 1.5em;">
-						<li>
-							<a href="https://synctv.mofashi.ltd" class="button primary icon solid fa-external-link-alt">
-								前往 SyncTV
-							</a>
-						</li>
-					</ul>
-					<p style="font-size: 0.9em; color: rgba(255,255,255,0.6); margin-top: 2em;">
-						<i class="bi bi-arrow-up-circle"></i> 点击上方按钮立即跳转
-					</p>
-				</div>
-				<div class="image phone" style="display: flex; align-items: center; justify-content: center;">
-					<div class="inner" style="background: rgba(255,255,255,0.05); border-radius: 12px; padding: 2em; text-align: center;">
-						<i class="bi bi-play-btn" style="font-size: 6em; color: rgba(255,255,255,0.2);"></i>
-						<div style="margin-top: 1em; color: rgba(255,255,255,0.35); font-size: 0.9em;">
-							SyncTV<br />
-							全新观影体验
-						</div>
-					</div>
-				</div>
-			</header>
+	<div class="wrap-wide">
+		<header class="topbar">
+			<a class="brand" href="../">
+				<img src="../assets/img/logo-mark.png" alt="" width="26" height="26">
+				自由播放器
+			</a>
+			<nav>
+				<a href="../">返回主页</a>
+				<a href="https://synctv.mofashi.ltd">SyncTV ↗</a>
+			</nav>
+		</header>
+	</div>
 
-		<!-- Scripts -->
-		<script src="https://static.api.mofashi.ltd/js/zybfq/jquery.min1.js"></script>
-		<script src="https://static.api.mofashi.ltd/js/zybfq/jquery.scrolly.min.js"></script>
-		<script src="https://static.api.mofashi.ltd/js/zybfq/browser.min.js"></script>
-		<script src="https://static.api.mofashi.ltd/js/zybfq/breakpoints.min.js"></script>
-		<script src="https://static.api.mofashi.ltd/js/zybfq/util.js"></script>
-		<script src="https://static.api.mofashi.ltd/js/zybfq/main.js"></script>
+	<main class="stopped">
+		<span class="status">已停止维护</span>
 
-	</body>
+		<h1>这个页面<br>不再更新了</h1>
+
+		<p class="lede">
+			自由播放器已于 2024 年停止开发与更新。感谢大家这些年对它的支持与陪伴。
+		</p>
+		<p class="lede">
+			为了继续获得更好的同步观影体验，请移步至同一作者维护的 SyncTV。
+		</p>
+
+		<div class="hero-actions" style="margin-top: 2.25rem;">
+			<a class="btn" href="https://synctv.mofashi.ltd">
+				前往 SyncTV
+				<span class="arrow" aria-hidden="true">→</span>
+			</a>
+		</div>
+
+		<div class="fork">
+			<h2>想找旧版本</h2>
+			<p>
+				历史版本的说明与更新日志仍保留在主页上。
+			</p>
+			<div class="links">
+				<a href="../">主页与沿革</a>
+				<a href="https://github.com/muziqiu2/zybfqWEB">源码仓库</a>
+				<a href="mailto:amu@diaomu.cn">amu@diaomu.cn</a>
+			</div>
+		</div>
+	</main>
+
+	<footer class="footer">
+		<div class="wrap">
+			<div class="footer-inner">
+				<p>Copyright © 2017–<span id="year">2024</span> <a href="https://blog.20020831.xyz/">阿木要开心</a></p>
+				<p class="meta">zybfq.mofashi.ltd</p>
+			</div>
+		</div>
+	</footer>
+
+	<script>
+		document.getElementById('year').textContent = new Date().getFullYear();
+	</script>
+</body>
 </html>
