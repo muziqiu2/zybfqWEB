@@ -54,7 +54,7 @@ var upgrader = websocket.Upgrader{
 func main() {
 	addr := flag.String("addr", envOr("ADDR", ":8080"), "HTTP 监听地址，源站只跑明文，TLS 在 CDN 边缘终止")
 	hosts := flag.String("host", envOr("HOST", ""), "允许的 Host，逗号分隔；留空不校验。套 CDN 时填域名，挡住直接用 IP 扫进来的请求")
-	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "1", "从 CDN 头部取真实客户端 IP（源站只允许 CDN 回源时开启）")
+	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "1", "从 CDN 头部取真实客户端 IP（只采信 EO-Connecting-IP；源站只允许 CDN 回源时开启）")
 	originSecret := flag.String("origin-secret", envOr("ORIGIN_SECRET", ""), "回源密钥：要求请求带 X-Origin-Secret，挡住绕过 CDN 直连源站，留空不校验")
 	maxConns := flag.Int("max-conns-per-ip", envInt("MAX_CONNS_PER_IP", 24), "单个 IP 并发连接上限，0 表示不限")
 	maxBuilds := flag.Int("max-builds-per-ip", envInt("MAX_BUILDS_PER_IP", 6), "单个 IP 每分钟新建房间数上限，0 表示不限")
@@ -499,23 +499,20 @@ func guardHost(next http.Handler, hosts string) http.Handler {
 // clientIP 取真实来源地址。
 //
 // CDN 回源时 RemoteAddr 全是边缘节点，日志会失去意义。trustProxy 打开后
-// 依次看 EO-Connecting-IP、X-Forwarded-For 的第一段，都没有才退回 RemoteAddr。
+// 只读 EO-Connecting-IP：那是边缘在回源请求上写的、与边缘建连的客户端地址，
+// 客户端改不了。X-Forwarded-For 不能信——按 EdgeOne 的文档，它会把客户端
+// 自带的同名头部原样保留在最前面、再把边缘前的代理地址追加在后，
+// 于是首段完全由攻击者控制，拿它当来源等于没有来源。
 //
-// 注意：这些头部客户端可以伪造，所以这个开关只能在「源站只允许 CDN 回源」
-// 的前提下打开，且取到的 IP 仅用于日志与统计，不能拿来做限流——
-// CDN 的出口 IP 是共享的，按它限流会误伤整片用户。
+// 注意：这个开关只能在「源站只允许 CDN 回源」的前提下打开，且取到的 IP
+// 仅用于日志与统计，不能拿来做限流——CDN 的出口 IP 是共享的，
+// 按它限流会误伤整片用户。
 func clientIP(r *http.Request, trustProxy bool) string {
+	// 只信 EdgeOne 自己写的 EO-Connecting-IP。X-Forwarded-For 的首段是客户端
+	// 自带值、可以随便伪造，拿来当限流键等于没限流。
 	if trustProxy {
 		if v := strings.TrimSpace(r.Header.Get("EO-Connecting-IP")); v != "" {
 			return v
-		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			if first, _, ok := strings.Cut(v, ","); ok {
-				v = first
-			}
-			if v = strings.TrimSpace(v); v != "" {
-				return v
-			}
 		}
 	}
 
