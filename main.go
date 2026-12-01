@@ -54,7 +54,7 @@ var upgrader = websocket.Upgrader{
 func main() {
 	addr := flag.String("addr", envOr("ADDR", ":8080"), "HTTP 监听地址，源站只跑明文，TLS 在 CDN 边缘终止")
 	hosts := flag.String("host", envOr("HOST", ""), "允许的 Host，逗号分隔；留空不校验。套 CDN 时填域名，挡住直接用 IP 扫进来的请求")
-	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "1", "从 CDN 头部取真实客户端 IP（只采信 EO-Connecting-IP；源站只允许 CDN 回源时开启）")
+	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "1", "从 EO-Connecting-IP 取真实客户端 IP（需 CDN 回源携带该头）")
 	originSecret := flag.String("origin-secret", envOr("ORIGIN_SECRET", ""), "回源密钥：要求请求带 X-Origin-Secret，挡住绕过 CDN 直连源站，留空不校验")
 	maxConns := flag.Int("max-conns-per-ip", envInt("MAX_CONNS_PER_IP", 24), "单个 IP 并发连接上限，0 表示不限")
 	maxBuilds := flag.Int("max-builds-per-ip", envInt("MAX_BUILDS_PER_IP", 6), "单个 IP 每分钟新建房间数上限，0 表示不限")
