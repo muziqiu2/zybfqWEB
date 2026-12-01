@@ -1,0 +1,641 @@
+<!DOCTYPE HTML>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>一起看 · 自由播放器</title>
+	<meta name="description" content="自由播放器的同步观影房间。同一条视频，两边同一秒播放。">
+	<meta name="robots" content="noindex, follow">
+	<link rel="icon" href="../assets/img/favicon-64.png" type="image/png">
+	<link rel="stylesheet" href="../assets/css/site.css">
+	<meta name="theme-color" content="#08090a">
+	<script>
+		(function () {
+			try {
+				var t = localStorage.getItem('zybfq-theme');
+				if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+				document.documentElement.setAttribute('data-theme', t);
+			} catch (e) {}
+		})();
+	</script>
+	<script src="../assets/js/theme.js" defer></script>
+</head>
+<body class="app">
+
+	<div class="app-bar">
+		<a class="logo" href="../">
+			<img src="../assets/img/logo-mark.png" alt="" width="22" height="22">
+			<span>自由播放器</span>
+		</a>
+
+		<span class="room-pill">
+			<span class="dot" id="dot"></span>
+			<span id="connText">连接中</span>
+			<span class="code" id="code">······</span>
+			<span id="count">0 人</span>
+		</span>
+
+		<span class="spacer"></span>
+
+		<button class="theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">
+			<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7"/></svg>
+			<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.3 14.4A8.3 8.3 0 0 1 9.6 3.7a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
+		</button>
+
+		<button type="button" class="btn btn-ghost" id="copy" title="复制邀请链接" aria-label="复制邀请链接">
+			<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.2 13.4a4.2 4.2 0 0 0 6 0l2.7-2.7a4.2 4.2 0 0 0-6-6l-1.4 1.4"/><path d="M13.8 10.6a4.2 4.2 0 0 0-6 0l-2.7 2.7a4.2 4.2 0 0 0 6 6l1.4-1.4"/></svg>
+			<span class="label">复制邀请链接</span>
+		</button>
+		<a class="btn btn-ghost ghost-hide" href="../guide/">教程</a>
+	</div>
+
+	<main class="app-main" id="area">
+
+		<div class="player-col" id="col">
+
+			<div class="stage-wrap is-idle" id="wrap">
+				<div class="stage is-empty" id="stage"></div>
+
+				<div class="empty-state" id="empty" hidden>
+					<h2>贴一条视频地址</h2>
+					<p>MP4 或 M3U8 直链。你播什么，房间里的人就跟着看什么。</p>
+					<form class="empty-form" id="emptyForm">
+						<label class="sr-only" for="emptyUrl">视频地址</label>
+						<input id="emptyUrl" type="url" inputmode="url" spellcheck="false"
+							placeholder="https://example.com/movie.mp4" required>
+						<button class="btn btn-primary" type="submit">开始看</button>
+					</form>
+				</div>
+
+				<div class="empty-state" id="fatal" hidden>
+					<h2>房间不存在</h2>
+					<p>这个房间码没有对应的房间，可能已经过期（空房间两小时后回收），也可能链接被截断了。</p>
+					<a class="btn btn-primary" href="./" style="margin-top:4px">自己开一个</a>
+				</div>
+			</div>
+
+			<div class="app-foot">
+				<span class="title" id="title">正在连接房间</span>
+				<span class="src" id="src">—</span>
+				<button type="button" class="btn btn-ghost" id="resync">对齐进度</button>
+			</div>
+
+			<p class="hint-line" id="hint">
+				把这条网址发给她（他），对方打开就是同一个房间。暂停、拖动、倍速都会同步，谁操作都算数。
+			</p>
+
+		</div>
+
+	</main>
+
+	<script src="../vendor/artplayer.min.js"></script>
+	<script src="../vendor/hls.min.js"></script>
+	<script>
+	(function () {
+		'use strict';
+
+		var params = new URLSearchParams(location.search);
+		var roomCode = (params.get('r') || '').trim().toUpperCase();
+		var videoUrl = (params.get('v') || '').trim();
+
+		var $code = document.getElementById('code');
+		var $count = document.getElementById('count');
+		var $hint = document.getElementById('hint');
+		var $title = document.getElementById('title');
+		var $src = document.getElementById('src');
+		var $empty = document.getElementById('empty');
+		var $connText = document.getElementById('connText');
+		var $dot = document.getElementById('dot');
+
+		/* ---------- 尺寸 ---------- */
+
+		var $area = document.getElementById('area');
+		var $col = document.getElementById('col');
+		var $wrap = document.getElementById('wrap');
+		var $foot = document.querySelector('.app-foot');
+
+		// 视频按 16:9 塞进可用区域：宽、高都要放得下，取小的那个。
+		// 列宽设成视频宽，底部信息与提示行就跟着等宽贴在画面下面，
+		// 不会出现「画面在中间、信息飘在屏幕底边」那种断裂。
+		function fitStage() {
+			if (!$area || !$col) return;
+
+			var cs = getComputedStyle($area);
+			var maxW = $area.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+			var maxH = $area.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+			if (maxW <= 0 || maxH <= 0) return;
+
+			// 空状态是一张固定宽度的卡片，不需要按 16:9 算画面。
+			// 列宽收窄到卡片宽度，底部信息才不会一个在最左、一个在最右。
+			if ($wrap && $wrap.classList.contains('is-idle')) {
+				$col.style.width = Math.min(maxW, 560) + 'px';
+				return;
+			}
+
+			var gap = parseFloat(getComputedStyle($col).rowGap) || 0;
+
+			// 先按整幅宽度量一次底部信息的高度
+			$col.style.width = maxW + 'px';
+
+			var w = maxW;
+			for (var i = 0; i < 3; i++) {
+				var chrome = ($foot ? $foot.offsetHeight : 0)
+					+ ($hint.hidden ? 0 : $hint.offsetHeight)
+					+ gap * ($hint.hidden ? 1 : 2);
+				var availH = Math.max(140, maxH - chrome);
+				var next = Math.min(maxW, availH * 16 / 9);
+				if (Math.abs(next - w) < 1) break;
+				w = next;
+				$col.style.width = Math.round(w) + 'px';
+			}
+		}
+
+		// 没有视频时不能死守 16:9，否则输入框在小屏上会被压扁
+		function setIdle(on) {
+			if ($wrap) $wrap.classList.toggle('is-idle', !!on);
+			// 「对齐进度」只在有画面时才有意义
+			var resync = document.getElementById('resync');
+			if (resync) resync.hidden = !!on;
+			requestAnimationFrame(fitStage);
+		}
+
+		if (window.ResizeObserver) {
+			new ResizeObserver(fitStage).observe($area);
+		} else {
+			window.addEventListener('resize', fitStage);
+		}
+		window.addEventListener('orientationchange', function () {
+			setTimeout(fitStage, 120);
+		});
+		fitStage();
+
+		// 地址里没有房间码 = 我要开一间新房，房间码交给服务端分配，
+		// 这样永远不会撞车（前端随机数做不到这一点）。
+		var isCreator = !roomCode;
+		var terminal = false;
+
+		$code.textContent = roomCode || '······';
+
+		var DEFAULT_HINT = '把这条网址发给她（他），对方打开就是同一个房间。暂停、拖动、倍速都会同步，谁操作都算数。';
+
+		function say(text, isError) {
+			$hint.textContent = text;
+			$hint.classList.toggle('err', !!isError);
+			// 提示文案换行数变了，视频还能再大/再小一点
+			requestAnimationFrame(fitStage);
+		}
+
+		/* ---------- 播放器 ---------- */
+
+		var art = new Artplayer({
+			container: '#stage',
+			url: '',
+			autoplay: false,
+			volume: 0.8,
+			setting: true,
+			playbackRate: true,
+			aspectRatio: true,
+			fullscreen: true,
+			fullscreenWeb: true,
+			miniProgressBar: true,
+			autoOrientation: true,
+			theme: '#4c8dff',
+			lang: 'zh-cn',
+			// 不加 crossOrigin：直链基本不带 CORS 头，一加就整个加载失败。
+			// no-referrer 能过掉大部分「拒绝外部 Referer」的防盗链。
+			moreVideoAttr: {
+				playsInline: true,
+				referrerpolicy: 'no-referrer'
+			},
+			customType: {
+				m3u8: function (video, url, art) {
+					if (window.Hls && window.Hls.isSupported()) {
+						var hls = new Hls({ maxBufferLength: 30 });
+						hls.loadSource(url);
+						hls.attachMedia(video);
+						art.hls = hls;
+						art.on('destroy', function () { hls.destroy(); });
+
+						hls.on(Hls.Events.ERROR, function (evt, data) {
+							if (!data.fatal) return;
+
+							if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+								if (/LoadError/i.test(data.details || '')) {
+									say('这条 M3U8 加载失败：可能地址失效、源站没开跨域，或者设了防盗链。M3U8 由播放器分片下载，必须源站放行。换 MP4 直链最稳。', true);
+								} else {
+									say('M3U8 请求失败，可能片源已经失效。', true);
+								}
+							} else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+								say('这个流的编码浏览器解不了，换一条试试。', true);
+							} else {
+								say('播放失败了，地址可能已经失效。', true);
+							}
+
+							hls.destroy();
+						});
+					} else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+						video.src = url;
+					} else {
+						say('当前浏览器不支持 M3U8，用 Safari 打开，或者换成 MP4 直链。', true);
+					}
+				}
+			}
+		});
+
+		var ready = false;
+		var mutedUntil = 0;
+		var applyingRemote = false;
+		var pendingState = null;
+		var selfId = null;
+
+		$src.textContent = videoUrl || '等待房间里的视频地址…';
+
+		art.on('ready', function () {
+			ready = true;
+			if (pendingState) {
+				applyState(pendingState);
+				pendingState = null;
+			}
+		});
+
+		art.video.addEventListener('error', function () {
+			var code = art.video.error ? art.video.error.code : 0;
+			if (code === 2) {
+				say('网络中断，视频没下载下来。检查一下链接还能不能直接打开。', true);
+			} else if (code === 3) {
+				say('视频编码浏览器解不了，换一部编码常见的片子试试。', true);
+			} else if (code === 4) {
+				say('这个地址播不了：格式不支持、需要登录，或者源站不允许跨站引用。MP4 直链最稳。', true);
+			} else {
+				say('这段视频没能加载出来，地址可能已经失效。', true);
+			}
+		});
+
+		function guessTitle(url) {
+			try {
+				var path = new URL(url).pathname;
+				var name = decodeURIComponent(path.split('/').pop() || '');
+				name = name.replace(/\.(mp4|m3u8|mkv|webm|flv|mov)$/i, '');
+				return name || '一起看';
+			} catch (e) {
+				return '一起看';
+			}
+		}
+
+		function loadSource(url) {
+			videoUrl = url;
+			$src.textContent = url;
+			$title.textContent = guessTitle(url);
+			$empty.hidden = true;
+			document.getElementById('stage').classList.remove('is-empty');
+			if ($foot) $foot.hidden = false;
+			setIdle(false);
+
+			// 空房间时说「房间还空着」，画面一出来就该换成分享提示
+			if (!$hint.hidden) say(DEFAULT_HINT);
+
+			mutedUntil = Date.now() + 800;
+			try {
+				art.switchUrl(url);
+			} catch (e) {
+				say('播放器无法打开这个地址，换一条试试。', true);
+			}
+		}
+
+		document.getElementById('emptyForm').addEventListener('submit', function (e) {
+			e.preventDefault();
+			var value = document.getElementById('emptyUrl').value.trim();
+			if (!/^https?:\/\//i.test(value)) {
+				say('视频地址需要以 http:// 或 https:// 开头。', true);
+				return;
+			}
+
+			loadSource(value);
+
+			if (ws && ws.readyState === WebSocket.OPEN) {
+				ws.send(JSON.stringify({ type: 'sync', action: 'uri', time: 0, rate: 1, url: value }));
+			}
+		});
+
+		/* ---------- 本地操作 → 发送 ---------- */
+
+		function send(action, time, rate) {
+			if (applyingRemote) return;
+			if (Date.now() < mutedUntil) return;
+			if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+			var now = art.video ? art.video.currentTime : 0;
+			ws.send(JSON.stringify({
+				type: 'sync',
+				action: action,
+				time: typeof time === 'number' ? time : now,
+				rate: typeof rate === 'number' ? rate : (art.video ? art.video.playbackRate : 1)
+			}));
+		}
+
+		var v = art.video;
+
+		v.addEventListener('play', function () { send('play'); });
+		v.addEventListener('pause', function () { send('pause'); });
+		v.addEventListener('seeked', function () { send('seek'); });
+		v.addEventListener('ratechange', function () { send('rate', v.currentTime, v.playbackRate); });
+
+		/* ---------- 房间状态 → 本地 ---------- */
+
+		function alignTime(target) {
+			if (!art.video) return;
+			if (Math.abs(art.video.currentTime - target) > 0.6) {
+				art.video.currentTime = target;
+			}
+		}
+
+		function applyState(state) {
+			if (!state || !state.url) return;
+
+			applyingRemote = true;
+
+			if (videoUrl !== state.url) {
+				loadSource(state.url);
+			}
+
+			var elapsed = state.playing ? (Date.now() - state.updated) / 1000 * (state.rate || 1) : 0;
+			var target = (state.time || 0) + Math.max(0, Math.min(elapsed, 60));
+
+			if (art.video) {
+				art.video.playbackRate = state.rate || 1;
+			}
+
+			var go = function () {
+				alignTime(target);
+				if (state.playing) {
+					art.play().catch(function () {
+						say('对方已经开始看了，点一下画面跟上进度。');
+					});
+				} else {
+					art.pause();
+				}
+			};
+
+			if (ready) {
+				go();
+			} else {
+				pendingState = state;
+			}
+
+			setTimeout(function () { applyingRemote = false; }, 500);
+		}
+
+		function onSync(msg) {
+			applyingRemote = true;
+			try {
+				switch (msg.action) {
+					case 'play':
+						alignTime(msg.time);
+						art.play().catch(function () {
+							say('对方开始播放了，点一下画面跟上。');
+						});
+						break;
+					case 'pause':
+						art.pause();
+						alignTime(msg.time);
+						break;
+					case 'seek':
+						alignTime(msg.time);
+						break;
+					case 'rate':
+						if (art.video) art.video.playbackRate = msg.rate || 1;
+						alignTime(msg.time);
+						break;
+					case 'uri':
+						loadSource(msg.url);
+						say('房间换了一个视频地址，已同步过来。');
+						break;
+				}
+			} finally {
+				setTimeout(function () { applyingRemote = false; }, 500);
+			}
+		}
+
+		/* ---------- WebSocket ---------- */
+
+		function onWelcome(state) {
+			if (state && state.url) {
+				applyState(state);
+				return;
+			}
+
+			if (videoUrl) {
+				ws.send(JSON.stringify({
+					type: 'sync',
+					action: 'uri',
+					time: 0,
+					rate: 1,
+					url: videoUrl
+				}));
+				return;
+			}
+
+			$empty.hidden = false;
+			setIdle(true);
+			$title.textContent = '房间 ' + roomCode;
+			$src.textContent = '还没有视频';
+			say('房间还空着。贴一条地址，或者把房间码发给对方等他先开。');
+		}
+
+		var ws = null;
+		var retry = 0;
+		var beat = null;
+		var lastSeen = 0;
+
+		// 应用层心跳。CDN 会按「无数据时长」回收空闲长连接，
+		// 协议层的 Ping 帧未必被边缘节点当成业务数据，所以每 20 秒发一条文本消息。
+		function startBeat() {
+			stopBeat();
+			beat = setInterval(function () {
+				if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+				// 75 秒没有任何回音，说明这条连接已经死了但 TCP 还没感知，主动断开重连。
+				if (lastSeen && Date.now() - lastSeen > 75000) {
+					ws.close();
+					return;
+				}
+
+				ws.send(JSON.stringify({ type: 'ping' }));
+			}, 20000);
+		}
+
+		function stopBeat() {
+			if (beat) {
+				clearInterval(beat);
+				beat = null;
+			}
+		}
+
+		function setConn(ok, text) {
+			$dot.className = 'dot' + (ok ? ' on' : '');
+			$connText.textContent = text;
+		}
+
+		function setCount(n) {
+			$count.textContent = n + ' 人';
+		}
+
+		function showFatal(kind, message) {
+			terminal = true;
+			$empty.hidden = true;
+			setIdle(true);
+
+			var titles = {
+				not_found: '房间不存在',
+				full: '房间满了',
+				busy: '服务器正忙',
+				bad_room: '房间码不对',
+				rate_limited: '操作太频繁'
+			};
+
+			var texts = {
+				not_found: '这个房间码没有对应的房间。可能已经过期（空房间两小时后回收），也可能是链接被截断了。',
+				full: '这个房间已经满员了，最多 8 个人。',
+				busy: '服务器上的房间数量到上限了，等一会儿再开。',
+				bad_room: '房间码是 6 位字母或数字，检查一下链接有没有被截断。',
+				rate_limited: message || '同一个网络开的连接或建的房间太多了，等一分钟再试。'
+			};
+
+			var box = document.getElementById('fatal');
+			box.querySelector('h2').textContent = titles[kind] || '进不去';
+			box.querySelector('p').textContent = texts[kind] || message || '换一个房间码试试。';
+			box.hidden = false;
+
+			// 进不去的时候，底部别再说「正在连接」「等待视频地址」，那是自相矛盾。
+			// 卡片已经写清楚原因了，状态胶囊和底部信息都不必再重复一遍。
+			if ($foot) $foot.hidden = true;
+			var hint = document.getElementById('hint');
+			if (hint) hint.hidden = true;
+			var resync = document.getElementById('resync');
+			if (resync) resync.hidden = true;
+
+			setConn(false, '未连接');
+		}
+
+		function connect() {
+			if (terminal) return;
+
+			var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+			var qs = isCreator ? 'create=1' : 'room=' + encodeURIComponent(roomCode);
+			var url = proto + '//' + location.host + '/ws?' + qs;
+
+			ws = new WebSocket(url);
+
+			ws.onopen = function () {
+				retry = 0;
+				lastSeen = Date.now();
+				setConn(true, '已连接');
+				startBeat();
+			};
+
+			ws.onmessage = function (e) {
+				lastSeen = Date.now();
+
+				var msg;
+				try {
+					msg = JSON.parse(e.data);
+				} catch (err) {
+					return;
+				}
+
+				if (msg.type === 'pong') return;
+
+				if (msg.type === 'welcome') {
+					selfId = msg.self;
+
+					// 服务端分配的房间码写回地址栏，之后刷新和分享都用它
+					if (msg.room && msg.room !== roomCode) {
+						roomCode = msg.room;
+						isCreator = false;
+						$code.textContent = roomCode;
+
+						var u = new URL(location.href);
+						u.searchParams.set('r', roomCode);
+						history.replaceState(null, '', u);
+					}
+
+					setCount(msg.count);
+					onWelcome(msg.state);
+					return;
+				}
+
+				if (msg.type === 'members') {
+					setCount(msg.count);
+					return;
+				}
+
+				if (msg.type === 'sync') {
+					if (msg.from === selfId) return;
+					onSync(msg);
+					return;
+				}
+
+				if (msg.type === 'not_found' || msg.type === 'full' ||
+					msg.type === 'busy' || msg.type === 'bad_room' ||
+					msg.type === 'rate_limited') {
+					showFatal(msg.type, msg.message);
+				}
+			};
+
+			ws.onclose = function () {
+				stopBeat();
+				if (terminal) return;
+				setConn(false, '已断开');
+				retry++;
+				var wait = Math.min(1000 * retry, 8000);
+				setTimeout(connect, wait);
+			};
+
+			ws.onerror = function () {
+				setConn(false, '连接异常');
+			};
+		}
+
+		document.getElementById('copy').addEventListener('click', function () {
+			var link = location.href;
+			var btn = this;
+			// 小屏只留图标，所以要改 span，不能直接改按钮文本，否则图标会被冲掉
+			var label = btn.querySelector('.label') || btn;
+
+			function done() {
+				label.textContent = '已复制';
+				setTimeout(function () { label.textContent = '复制邀请链接'; }, 1600);
+			}
+
+			if (navigator.clipboard && location.protocol === 'https:') {
+				navigator.clipboard.writeText(link).then(done, function () {
+					prompt('复制这条网址发给对方：', link);
+				});
+			} else {
+				prompt('复制这条网址发给对方：', link);
+			}
+		});
+
+		document.getElementById('resync').addEventListener('click', function () {
+			if (ws && ws.readyState === WebSocket.OPEN) {
+				ws.send(JSON.stringify({ type: 'resync' }));
+				say('已向房间要了一次最新进度。');
+			}
+		});
+
+		if (videoUrl) {
+			loadSource(videoUrl);
+		}
+
+		connect();
+
+		window.addEventListener('pagehide', function () {
+			if (ws) {
+				ws.onclose = null;
+				ws.close();
+			}
+		});
+	})();
+	</script>
+</body>
+</html>

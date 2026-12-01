@@ -1,0 +1,223 @@
+<!DOCTYPE HTML>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>使用教程 · 自由播放器</title>
+	<meta name="description" content="自由播放器的完整使用教程：怎么贴视频链接、怎么把房间码发给对方、播不了的时候怎么办。">
+	<meta name="robots" content="index, follow">
+	<link rel="canonical" href="https://zybfq.mofashi.ltd/guide/">
+	<link rel="icon" href="../assets/img/favicon-64.png" type="image/png">
+	<link rel="stylesheet" href="../assets/css/site.css">
+	<meta name="theme-color" content="#08090a">
+	<script>
+		(function () {
+			try {
+				var t = localStorage.getItem('zybfq-theme');
+				if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+				document.documentElement.setAttribute('data-theme', t);
+			} catch (e) {}
+		})();
+	</script>
+	<script src="../assets/js/theme.js" defer></script>
+</head>
+<body>
+
+	<nav class="nav">
+		<div class="container nav-inner">
+			<a class="logo" href="../">
+				<img src="../assets/img/logo-mark.png" alt="" width="26" height="26">
+				自由播放器
+			</a>
+			<div class="nav-links">
+				<a href="../#features">功能</a>
+				<a href="./">使用教程</a>
+				<a href="../archive/">沿革</a>
+			</div>
+			<span class="nav-spacer"></span>
+			<button class="theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">
+				<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7"/></svg>
+				<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.3 14.4A8.3 8.3 0 0 1 9.6 3.7a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
+			</button>
+			<a class="btn btn-primary btn-sm" href="../app/">打开播放器</a>
+		</div>
+	</nav>
+
+	<header class="page-head">
+		<div class="container">
+			<span class="eyebrow">使用教程</span>
+			<h1>三分钟学会，之后不用再回来看</h1>
+			<p>
+				自由播放器没有账号、没有设置项，全部操作就是把一条地址贴进去。下面是完整流程，以及播不了的时候该怎么判断。
+			</p>
+		</div>
+	</header>
+
+	<div class="article">
+
+		<section class="guide-step">
+			<div class="marker">01</div>
+			<div>
+				<h2>准备一条视频直链</h2>
+				<p>
+					必须是<strong>直链</strong>——地址打开后直接就是视频文件或播放列表，不是网页。判断方法很简单：把链接粘进浏览器地址栏，如果页面直接开始播视频，或者直接下载文件，那就是直链；如果打开的是一个网页、里面还有个播放按钮，那不是。
+				</p>
+				<p>
+					支持 MP4 和 M3U8。MP4 最稳，几乎所有源都能跨站播放；M3U8 要求片源允许跨站加载，具体见下面的常见问题。
+				</p>
+				<div class="mock">
+					<div class="mock-bar"><span></span><span></span><span></span></div>
+					<div class="mock-body">
+						<div class="mock-input">https://example.com/movie.mp4</div>
+						<div class="mock-btn">开始看</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="guide-step">
+			<div class="marker">02</div>
+			<div>
+				<h2>把地址发过去，或者只发房间码</h2>
+				<p>
+					点「开始看」之后，地址栏里会带上一个六位房间码，比如 <code>?r=K7M2QP</code>。这时候你有两种做法：
+				</p>
+				<p>
+					一是直接点顶部「复制邀请链接」，把整条网址发过去，对方打开就是同一个房间、同一条视频。二是只把六位房间码告诉对方，让他在播放器页输入。
+				</p>
+				<p>
+					房间不需要创建、不需要密码，第一个进来的人就是这一场的起点。两小时没人，房间会自动消失。
+				</p>
+				<div class="mock">
+					<div class="mock-bar"><span></span><span></span><span></span></div>
+					<div class="mock-body">
+						<div class="mock-input">自由播放器 · 房间</div>
+						<div class="mock-code">K7M2QP</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="guide-step">
+			<div class="marker">03</div>
+			<div>
+				<h2>谁操作都算数</h2>
+				<p>
+					两边都进来之后，任意一方播放、暂停、拖进度、改倍速，另一边都会跟过去。没有「房主」，也没有主控锁——你们是平等的，最后操作的人说了算。
+				</p>
+				<p>
+					如果中途卡住了（比如一方网络抖了一下，画面停在别处），点一下底部的「对齐进度」，就会重新向房间要一次最新状态。
+				</p>
+				<div class="mock">
+					<div class="mock-bar"><span></span><span></span><span></span></div>
+					<div class="mock-body" style="display:block">
+						<div class="mock-players">
+							<div class="mock-player synced">你 · 00:34</div>
+							<div class="mock-player synced">对方 · 00:34</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="guide-step">
+			<div class="marker">04</div>
+			<div>
+				<h2>换片不用重新开房</h2>
+				<p>
+					看完一部想接着看下一部，直接在播放器页贴新地址就行——房间里其他人会自动切过去，房间码不变。这是它跟「每次都要重新发链接」的工具最大的区别。
+				</p>
+			</div>
+		</section>
+
+	</div>
+
+	<section class="section">
+		<div class="container" style="max-width:780px">
+			<div class="section-head">
+				<span class="eyebrow">常见问题</span>
+				<h2>播不了的时候</h2>
+			</div>
+
+			<div class="faq">
+				<details open>
+					<summary>提示「这条 M3U8 加载失败」怎么办？</summary>
+					<p>
+						M3U8 不是一个文件，而是一个索引，播放器要按索引去下载几十上百个分片。这些请求都会被浏览器按跨域规则检查，源站没开 CORS 就会被拦下来。
+					</p>
+					<p>
+						这个问题在浏览器层面无解，只能换源。换一个 MP4 直链基本都能播；如果一定要用 M3U8，找那种明确允许跨域的源（很多公开测试流都允许）。
+					</p>
+				</details>
+
+				<details>
+					<summary>MP4 也播不了，是什么原因？</summary>
+					<p>
+						依次排查三种可能：一是链接本身失效了，直接粘到浏览器地址栏试试还能不能打开；二是源站要求登录或带 Cookie，这种情况外部播放器拿不到凭证；三是源站校验 Referer，播放器已经默认不带 Referer，如果还不行就是对方要求必须带自己站点的 Referer，同样无解。
+					</p>
+				</details>
+
+				<details>
+					<summary>需要注册或者下载客户端吗？</summary>
+					<p>
+						都不需要。打开网页就能用，房间码就是全部凭证。也正因为没有账号体系，房间是临时的，两小时没人会自动回收，不会留下观看记录。
+					</p>
+				</details>
+
+				<details>
+					<summary>手机能用吗？</summary>
+					<p>
+						能。手机浏览器打开同一个网址即可，播放器支持横屏全屏。iOS 的 Safari 还额外支持原生播放 M3U8，比安卓的兼容性更好一些。
+					</p>
+				</details>
+
+				<details>
+					<summary>一个房间能进几个人？</summary>
+					<p>
+						最多 8 个。日常两个人够用，偶尔叫上朋友一起看也不会挤。超过人数会明确提示，不会静默失败。
+					</p>
+				</details>
+
+				<details>
+					<summary>为什么不做视频代理？</summary>
+					<p>
+						代理意味着替别人转发视频流，服务器要承担全部带宽，更重要的是性质会从「同步工具」变成「内容分发节点」。这个项目只传四个数字——第几秒、播没播、几倍速——一个字节的视频都不经手。
+					</p>
+				</details>
+			</div>
+		</div>
+	</section>
+
+	<section class="finale">
+		<div class="container">
+			<h2>看明白了，去开个房吧</h2>
+			<p>贴一条地址，把房间码发过去，就这么简单。</p>
+			<div class="cta">
+				<a class="btn btn-primary btn-lg" href="../app/">打开播放器</a>
+			</div>
+		</div>
+	</section>
+
+	<footer class="footer">
+		<div class="container footer-inner">
+			<div>
+				<p>
+					有问题或侵权，联系 <a href="mailto:jyyg@vip.qq.com">jyyg@vip.qq.com</a><br>
+					QQ 群 <a href="https://api.uomg.com/api/qq.joingroup?qid=787355388">787355388</a>
+				</p>
+				<div class="footer-links">
+					<a href="../">首页</a>
+					<a href="../archive/">更新沿革</a>
+				</div>
+			</div>
+			<p style="text-align:right">
+				Copyright © 2017–<span id="year">2026</span> <a href="https://blog.20020831.xyz/">阿木要开心</a>
+			</p>
+		</div>
+	</footer>
+
+	<script>
+		document.getElementById('year').textContent = new Date().getFullYear();
+	</script>
+</body>
+</html>
