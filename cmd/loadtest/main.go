@@ -2,8 +2,8 @@
 // 每个房间先 create 拿到服务端分配的房间码，其余成员再 join 进去。
 //
 // 服务端按来源 IP 限流，所以默认所有连接共用 127.0.0.1，会被并发上限挡住。
-// 想模拟大量不同用户，用 -xff-prefix 给每条连接编一个 X-Forwarded-For
-// （服务端需开 -trust-proxy）。
+// 想模拟大量不同用户，用 -xff-prefix 给每条连接编一个 EO-Connecting-IP
+// （服务端需开 -trust-proxy；X-Forwarded-For 服务端已经不信了）。
 package main
 
 import (
@@ -30,7 +30,7 @@ func main() {
 	per := flag.Int("per", 2, "每房间连接数")
 	hold := flag.Duration("hold", 6*time.Second, "建立后保持多久")
 	interval := flag.Duration("interval", 0, "每个连接的发消息间隔，0 表示不发")
-	xffPrefix := flag.String("xff-prefix", "", "给每条连接伪造唯一 X-Forwarded-For，如 10.1")
+	xffPrefix := flag.String("xff-prefix", "", "给每条连接伪造唯一 EO-Connecting-IP，如 10.1")
 	flag.Parse()
 
 	var mu sync.Mutex
@@ -54,7 +54,7 @@ func main() {
 	dial := func(qs string) *websocket.Conn {
 		h := http.Header{}
 		if *xffPrefix != "" {
-			h.Set("X-Forwarded-For", nextIP())
+			h.Set("EO-Connecting-IP", nextIP())
 		}
 		c, _, err := websocket.DefaultDialer.Dial(*base+qs, h)
 		if err != nil {
