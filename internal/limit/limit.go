@@ -1,0 +1,157 @@
+// Package limit 按来源 IP 限制并发连接与建房频率。
+//
+// 房间号是公开凭证，没有登录态，所以滥用成本必须由这一层兜住：
+// 一个 IP 同时占几百条连接、或者脚本疯狂开房，都会把内存吃光。
+package limit
+
+import (
+	"sync"
+	"time"
+)
+
+const (
+	// 每个 IP 的记录最多存这么多条，防止有人伪造海量 IP 把 map 撑爆。
+	// 每条记录不到 100 字节，二十万条约十几 MB，到顶就拒绝新 IP。
+	maxEntries = 200000
+)
+
+// Limiter 是进程内的限流表，不落库、不跨实例。
+type Limiter struct {
+	mu     sync.Mutex
+	conns  map[string]int
+	builds map[string][]time.Time
+
+	maxConns  int
+	maxBuilds int
+	window    time.Duration
+
+	lastSweep time.Time
+}
+
+// New 创建一个限流器。maxConns 是单 IP 并发连接上限，
+// maxBuilds 是窗口内允许新建的房间数，任一为 0 或负数表示不限制该维度。
+func New(maxConns, maxBuilds int, window time.Duration) *Limiter {
+	if window <= 0 {
+		window = time.Minute
+	}
+	return &Limiter{
+		conns:     make(map[string]int),
+		builds:    make(map[string][]time.Time),
+		maxConns:  maxConns,
+		maxBuilds: maxBuilds,
+		window:    window,
+		lastSweep: time.Now(),
+	}
+}
+
+// Acquire 占一条并发连接。返回 false 表示该 IP 已达上限。
+// 调用方必须在连接结束时调用 Release，否则计数会一直挂着。
+func (l *Limiter) Acquire(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	n, seen := l.conns[ip]
+	if !seen && len(l.conns) >= maxEntries {
+		return false
+	}
+
+	if l.maxConns > 0 && n >= l.maxConns {
+		return false
+	}
+
+	l.conns[ip] = n + 1
+	return true
+}
+
+// Release 归还一条并发连接。
+func (l *Limiter) Release(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	n, ok := l.conns[ip]
+	if !ok {
+		return
+	}
+
+	if n <= 1 {
+		delete(l.conns, ip)
+		return
+	}
+	l.conns[ip] = n - 1
+}
+
+// AllowBuild 判断该 IP 此刻能否新建房间，并把这次计入窗口。
+// 加入已有房间不消耗这个额度——那是正常使用，不该被拦。
+func (l *Limiter) AllowBuild(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.maxBuilds <= 0 {
+		return true
+	}
+
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+
+	kept := l.builds[ip][:0]
+	for _, t := range l.builds[ip] {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+
+	if len(kept) >= l.maxBuilds {
+		l.builds[ip] = kept
+		return false
+	}
+
+	l.builds[ip] = append(kept, now)
+	return true
+}
+
+// Sweep 清理已经空闲且窗口过期的 IP 记录，返回删除条数。
+// 建议几分钟调一次，防止长期运行时 map 只增不减。
+func (l *Limiter) Sweep(now time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if now.Sub(l.lastSweep) < time.Minute {
+		return 0
+	}
+	l.lastSweep = now
+
+	cutoff := now.Add(-l.window)
+	removed := 0
+
+	for ip, ts := range l.builds {
+		if len(ts) == 0 {
+			delete(l.builds, ip)
+			removed++
+			continue
+		}
+		if ts[len(ts)-1].Before(cutoff) {
+			delete(l.builds, ip)
+			removed++
+		}
+	}
+
+	for ip, n := range l.conns {
+		if n == 0 {
+			delete(l.conns, ip)
+			removed++
+		}
+	}
+
+	return removed
+}
+
+// Stats 返回当前记录数与在线连接数，用于健康检查和观测。
+func (l *Limiter) Stats() (ips int, conns int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	for _, n := range l.conns {
+		conns += n
+	}
+	return len(l.conns), conns
+}

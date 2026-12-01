@@ -1,0 +1,551 @@
+// 自由播放器服务端。
+//
+// 一个二进制同时做三件事：托管前端静态文件、提供 WebSocket 房间、
+// 给出健康检查端点。房间状态只在内存里，不落库。
+//
+// 部署方式：源站只监听 HTTP，TLS 由前面的 EdgeOne 边缘节点终止，
+// 浏览器侧走 wss:// 到边缘，边缘用 ws:// 回源。本服务不处理证书。
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/muziqiu2/zybfqWEB/internal/limit"
+	"github.com/muziqiu2/zybfqWEB/internal/room"
+)
+
+//go:embed web
+var webFS embed.FS
+
+const (
+	writeWait  = 10 * time.Second
+	pongWait   = 60 * time.Second
+	pingPeriod = 25 * time.Second
+)
+
+// CheckOrigin 一律放行：这个服务没有登录态，房间码本身就是凭证，
+// 不存在「借用户 Cookie 发起跨站请求」的攻击面。
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+	CheckOrigin:     func(*http.Request) bool { return true },
+}
+
+func main() {
+	addr := flag.String("addr", envOr("ADDR", ":8080"), "HTTP 监听地址，源站只跑明文，TLS 在 CDN 边缘终止")
+	hosts := flag.String("host", envOr("HOST", ""), "允许的 Host，逗号分隔；留空不校验。套 CDN 时填域名，挡住直接用 IP 扫进来的请求")
+	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "1", "从 CDN 头部取真实客户端 IP（源站只允许 CDN 回源时开启）")
+	originSecret := flag.String("origin-secret", envOr("ORIGIN_SECRET", ""), "回源密钥：要求请求带 X-Origin-Secret，挡住绕过 CDN 直连源站，留空不校验")
+	maxConns := flag.Int("max-conns-per-ip", envInt("MAX_CONNS_PER_IP", 24), "单个 IP 并发连接上限，0 表示不限")
+	maxBuilds := flag.Int("max-builds-per-ip", envInt("MAX_BUILDS_PER_IP", 6), "单个 IP 每分钟新建房间数上限，0 表示不限")
+	flag.Parse()
+
+	sub, err := fs.Sub(webFS, "web")
+	if err != nil {
+		log.Fatalf("静态资源嵌入失败: %v", err)
+	}
+
+	hub := room.NewHub()
+	limiter := limit.New(*maxConns, *maxBuilds, time.Minute)
+
+	go func() {
+		ticker := time.NewTicker(room.SweepEvery)
+		defer ticker.Stop()
+		for range ticker.C {
+			if n := hub.Sweep(); n > 0 {
+				log.Printf("回收空房间 %d 个", n)
+			}
+			limiter.Sweep(time.Now())
+		}
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthz(hub, limiter))
+	mux.HandleFunc("/ws", handleWS(hub, limiter, *trustProxy))
+	mux.Handle("/", withCache(http.FileServer(http.FS(sub)), buildETags(sub)))
+
+	// 中间件顺序：回源密钥 → Host 校验 → 访问日志 → 业务。
+	// 密钥在最外层，伪造来源的请求连 Host 都不用看。
+	var handler http.Handler = mux
+	handler = logRequests(handler, *trustProxy)
+	handler = guardHost(handler, *hosts)
+	handler = guardOrigin(handler, *originSecret)
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      0, // WebSocket 长连接需要，不能设
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go func() {
+		log.Printf("自由播放器已启动，监听 %s（明文 HTTP，TLS 由 CDN 边缘终止）", *addr)
+		if *hosts != "" {
+			log.Printf("只接受 Host: %s", *hosts)
+		}
+		if *originSecret != "" {
+			log.Print("已启用回源密钥校验")
+		}
+		log.Printf("单 IP 限制：并发 %d 条，每分钟建房 %d 个", *maxConns, *maxBuilds)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("服务异常退出: %v", err)
+		}
+	}()
+
+	// 等一个退出信号，给正在看的房间留几秒收尾。
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	<-stop
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	log.Print("已停止")
+}
+
+// healthz 给 Uptime Kuma 用：免认证、不缓存、只回一句 ok。
+func healthz(hub *room.Hub, limiter *limit.Limiter) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rooms, online := hub.Stats()
+		ips, conns := limiter.Stats()
+
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"rooms":   rooms,
+			"online":  online,
+			"ips":     ips,
+			"limiter": conns,
+			"time":    time.Now().Format(time.RFC3339),
+		})
+	}
+}
+
+func handleWS(hub *room.Hub, limiter *limit.Limiter, trustProxy bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		wantCreate := q.Get("create") == "1"
+		code := normalizeCode(q.Get("room"))
+		ip := clientIP(r, trustProxy)
+
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return // Upgrade 自己已经写过响应
+		}
+
+		// 并发连接闸门放在 Upgrade 之后：浏览器拿不到 429 的正文，
+		// 只有走 WS 消息它才知道自己是被限流了，而不是网络坏了。
+		if !limiter.Acquire(ip) {
+			closeWith(conn, "rate_limited", "同一网络同时开着的播放器太多了，关掉几个标签页再试")
+			return
+		}
+		defer limiter.Release(ip)
+
+		var rm *room.Room
+
+		if wantCreate {
+			// 建房额度单独算：加入别人已有的房间属于正常使用，不该被这条拦住。
+			if !limiter.AllowBuild(ip) {
+				closeWith(conn, "rate_limited", "建房太频繁了，等一分钟再开")
+				return
+			}
+
+			// 创建房间：房间码由服务端分配，保证不与现有房间冲突。
+			rm, err = hub.Create()
+			if err != nil {
+				closeWith(conn, "busy", err.Error())
+				return
+			}
+			code = rm.Code
+		} else {
+			// 加入房间：必须已存在。以前这里是不存在就新建，
+			// 结果对方把房间码打错一位，就会静悄悄进一个空房，两边互相以为被放鸽子。
+			if !validCode(code) {
+				closeWith(conn, "bad_room", "房间码是 6 位字母或数字")
+				return
+			}
+			rm, err = hub.Acquire(code)
+			if err != nil {
+				closeWith(conn, "not_found", err.Error())
+				return
+			}
+		}
+
+		client := &room.Client{ID: newID(), Send: make(chan []byte, 32)}
+
+		state, count, ok := rm.Join(client)
+		if !ok {
+			closeWith(conn, "full", "房间人数已满（最多 8 人）")
+			return
+		}
+
+		// 欢迎消息自带当前状态，客户端据此跳到正确进度，不用等别人操作。
+		_ = conn.WriteJSON(room.Envelope{
+			Type:  "welcome",
+			Self:  client.ID,
+			Room:  code,
+			State: &state,
+			Count: count,
+		})
+
+		// 新人靠 welcome 已经知道人数了，只通知房间里原有的人。
+		rm.BroadcastExcept(room.Envelope{Type: "members", Count: count}, client.ID)
+		log.Printf("房间 %s 加入 %s（%s），当前 %d 人", code, client.ID, ip, count)
+
+		go writePump(conn, client)
+		readPump(conn, rm, client)
+
+		left := rm.Leave(client.ID)
+		close(client.Send)
+		rm.Broadcast(room.Envelope{Type: "members", Count: left})
+		log.Printf("房间 %s 离开 %s，剩余 %d 人", code, client.ID, left)
+	}
+}
+
+func readPump(conn *websocket.Conn, rm *room.Room, client *room.Client) {
+	defer conn.Close()
+
+	conn.SetReadLimit(4096)
+	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
+	for {
+		var in room.Envelope
+		if err := conn.ReadJSON(&in); err != nil {
+			return
+		}
+
+		// 收到任何应用层消息都算活着。CDN 是 L7 代理，它自己会终止一侧连接，
+		// 协议层的 Ping/Pong 未必原样回源，所以不能只靠 Pong 续命。
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+
+		switch in.Type {
+		case "sync":
+			if !validAction(in.Action) {
+				continue
+			}
+			st := rm.Apply(in.Action, in.Time, in.Rate, in.URL)
+			rm.BroadcastExcept(room.Envelope{
+				Type:   "sync",
+				Action: in.Action,
+				Time:   st.Time,
+				Rate:   st.Rate,
+				URL:    st.URL,
+				From:   client.ID,
+			}, client.ID)
+		case "resync":
+			st := rm.State()
+			push(client, room.Envelope{
+				Type:  "welcome",
+				Self:  client.ID,
+				State: &st,
+				Count: rm.Snapshot(),
+			})
+		case "ping":
+			// 应用层心跳：只回一条 pong，不广播，免得每 20 秒给整个房间发一次人数。
+			push(client, room.Envelope{Type: "pong"})
+		}
+	}
+}
+
+func writePump(conn *websocket.Conn, client *room.Client) {
+	ticker := time.NewTicker(pingPeriod)
+	defer func() {
+		ticker.Stop()
+		conn.Close()
+	}()
+
+	for {
+		select {
+		case msg, ok := <-client.Send:
+			_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if !ok {
+				_ = conn.WriteMessage(websocket.CloseMessage, nil)
+				return
+			}
+			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// buildETags 给嵌入的静态文件算内容哈希。
+//
+// go:embed 的文件没有修改时间，http.FileServer 因此既不发 Last-Modified 也不发 ETag，
+// 浏览器和 CDN 都没法用 304 重验证，每次过期只能整份重拉。
+// 启动时算一遍（1 MB 出头，几毫秒），换成内容哈希即可。
+func buildETags(fsys fs.FS) map[string]string {
+	tags := make(map[string]string, 128)
+
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(b)
+		tags["/"+p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+		return nil
+	})
+
+	return tags
+}
+
+// withCache 给静态资源加缓存策略，并处理 ETag 重验证。
+//
+// /vendor/ 里的播放器是固定版本，可以长缓存；/assets/ 下的 site.css 没有内容哈希，
+// 改版后必须尽快失效，所以只给 5 分钟。HTML 一律 no-cache，每次带 ETag 问一次，
+// 没变就 304，改动立刻生效。
+func withCache(next http.Handler, tags map[string]string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+
+		var tag string
+		key := p
+		if strings.HasSuffix(key, "/") {
+			key += "index.html"
+		}
+		if t, ok := tags[key]; ok {
+			tag = t
+			w.Header().Set("ETag", t)
+		}
+
+		setCacheControl(w, p)
+
+		if tag != "" && etagMatches(r.Header.Get("If-None-Match"), tag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func setCacheControl(w http.ResponseWriter, p string) {
+	switch {
+	case strings.HasPrefix(p, "/vendor/"):
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+	case strings.HasPrefix(p, "/assets/"):
+		w.Header().Set("Cache-Control", "public, max-age=300")
+	case strings.HasSuffix(p, ".html"), strings.HasSuffix(p, "/"):
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+}
+
+// etagMatches 处理 If-None-Match：支持 *、逗号分隔的多个值，以及 W/ 弱校验前缀。
+func etagMatches(header, tag string) bool {
+	if header == "" {
+		return false
+	}
+	if strings.TrimSpace(header) == "*" {
+		return true
+	}
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		part = strings.TrimPrefix(part, "W/")
+		if part == tag {
+			return true
+		}
+	}
+	return false
+}
+
+func logRequests(next http.Handler, trustProxy bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// WebSocket 升级后不必再记，省得日志被长连接刷屏。
+		if r.URL.Path != "/ws" && r.URL.Path != "/healthz" {
+			// 记下回源 Host：套 CDN 后要靠它判断 -host 该填什么。
+			log.Printf("%s %s %s host=%s", clientIP(r, trustProxy), r.Method, r.URL.Path, r.Host)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// guardOrigin 校验回源密钥。
+//
+// 只有这一层挡得住「直接打源站 IP 并伪造 X-Forwarded-For」：
+// Host 头是客户端能随便写的，密钥不是。在 CDN 控制台给回源请求加一个
+// X-Origin-Secret 头即可，不用在 Go 里维护任何 CDN 网段。
+func guardOrigin(next http.Handler, secret string) http.Handler {
+	if secret == "" {
+		return next
+	}
+
+	want := []byte(secret)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 健康检查豁免：Kuma 直连源站，拿不到 CDN 加的头。
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		got := []byte(r.Header.Get("X-Origin-Secret"))
+		if subtle.ConstantTimeCompare(got, want) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// guardHost 只放行指定 Host。套 CDN 后源站仍监听公网端口，
+// 没有这道校验，别人扫到 IP 就能绕过 CDN 直接用你的服务。
+func guardHost(next http.Handler, hosts string) http.Handler {
+	if strings.TrimSpace(hosts) == "" {
+		return next
+	}
+
+	allow := make(map[string]bool)
+	for _, h := range strings.Split(hosts, ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			allow[h] = true
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 健康检查豁免：Kuma 是拿源站 IP 直连的，Host 头不会是你的域名。
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if !allow[strings.ToLower(host)] {
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientIP 取真实来源地址。
+//
+// CDN 回源时 RemoteAddr 全是边缘节点，日志会失去意义。trustProxy 打开后
+// 依次看 EO-Connecting-IP、X-Forwarded-For 的第一段，都没有才退回 RemoteAddr。
+//
+// 注意：这些头部客户端可以伪造，所以这个开关只能在「源站只允许 CDN 回源」
+// 的前提下打开，且取到的 IP 仅用于日志与统计，不能拿来做限流——
+// CDN 的出口 IP 是共享的，按它限流会误伤整片用户。
+func clientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if v := strings.TrimSpace(r.Header.Get("EO-Connecting-IP")); v != "" {
+			return v
+		}
+		if v := r.Header.Get("X-Forwarded-For"); v != "" {
+			if first, _, ok := strings.Cut(v, ","); ok {
+				v = first
+			}
+			if v = strings.TrimSpace(v); v != "" {
+				return v
+			}
+		}
+	}
+
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// closeWith 在 WS 层告诉客户端「为什么进不来」，然后断开。
+// 走消息而不是 HTTP 状态码，前端才能统一处理。
+func closeWith(conn *websocket.Conn, kind, msg string) {
+	_ = conn.WriteJSON(room.Envelope{Type: kind, Message: msg})
+	_ = conn.Close()
+}
+
+// push 往一条连接的发送队列里塞消息。队列满了就丢掉，不让慢连接拖住别人。
+func push(c *room.Client, env room.Envelope) {
+	b, err := json.Marshal(env)
+	if err != nil {
+		return
+	}
+	select {
+	case c.Send <- b:
+	default:
+	}
+}
+
+func validAction(a string) bool {
+	switch a {
+	case "play", "pause", "seek", "rate", "uri":
+		return true
+	}
+	return false
+}
+
+func normalizeCode(s string) string {
+	return strings.ToUpper(strings.TrimSpace(s))
+}
+
+func validCode(s string) bool {
+	if len(s) < 4 || len(s) > 6 {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func newID() string {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "anon"
+	}
+	return hex.EncodeToString(b)
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
