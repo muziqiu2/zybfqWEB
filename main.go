@@ -127,14 +127,17 @@ func main() {
 }
 
 // healthz 给 Uptime Kuma 用：免认证、不缓存。
-// 默认只回一句 ok，业务量（房间数、在线数、限流表规模）要带 ?detail=1 才给，
+// 默认只回一句 ok；业务量（房间数、在线数、限流表规模）只给本机自查，
 // 免得任何人扫一下就能读出站点现在的负载。
 func healthz(hub *room.Hub, limiter *limit.Limiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 
-		if r.URL.Query().Get("detail") != "1" {
+		// 只看 RemoteAddr，不看 ?detail=1 本身：参数谁都能加。
+		// 这里也不能用 clientIP——开了 -trust-proxy 之后它返回的是 CDN 传来的头，
+		// 伪造一个 127.0.0.1 就能把统计读走。
+		if r.URL.Query().Get("detail") != "1" || !isLoopback(r.RemoteAddr) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":   true,
 				"time": time.Now().Format(time.RFC3339),
@@ -520,6 +523,16 @@ func clientIP(r *http.Request, trustProxy bool) string {
 		return host
 	}
 	return r.RemoteAddr
+}
+
+// isLoopback 判断请求是否来自本机。运维自查走 ssh 隧道，源站看到的就是回环地址。
+func isLoopback(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // closeWith 在 WS 层告诉客户端「为什么进不来」，然后断开。
