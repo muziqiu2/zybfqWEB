@@ -56,7 +56,7 @@
 			<div class="stage-wrap is-idle" id="wrap">
 				<div class="stage is-empty" id="stage"></div>
 
-				<div class="empty-state" id="empty" hidden>
+				<div class="empty-state" id="empty">
 					<h2>贴一条视频地址</h2>
 					<p>MP4 或 M3U8 直链。你播什么，房间里的人就跟着看什么。</p>
 					<form class="empty-form" id="emptyForm">
@@ -358,8 +358,10 @@
 				loadSource(state.url);
 			}
 
+			// 服务端已把进度外推到「此刻」，这里只补网络往返。上限 5 秒既够覆盖
+			// 一次慢请求，又能在客户端时钟错乱时把偏差兜住。
 			var elapsed = state.playing ? (Date.now() - state.updated) / 1000 * (state.rate || 1) : 0;
-			var target = (state.time || 0) + Math.max(0, Math.min(elapsed, 60));
+			var target = (state.time || 0) + Math.max(0, Math.min(elapsed, 5));
 
 			if (art.video) {
 				art.video.playbackRate = state.rate || 1;
@@ -444,6 +446,7 @@
 
 		var ws = null;
 		var retry = 0;
+		var fullRetries = 0;
 		var beat = null;
 		var lastSeen = 0;
 
@@ -504,6 +507,11 @@
 			var box = document.getElementById('fatal');
 			box.querySelector('h2').textContent = titles[kind] || '进不去';
 			box.querySelector('p').textContent = texts[kind] || message || '换一个房间码试试。';
+
+			// 手上已经有片源的话，重开一间房时把它带过去，不用再贴一次地址。
+			var again = box.querySelector('a');
+			if (again) again.href = videoUrl ? './?v=' + encodeURIComponent(videoUrl) : './';
+
 			box.hidden = false;
 
 			// 进不去的时候，底部别再说「正在连接」「等待视频地址」，那是自相矛盾。
@@ -575,9 +583,19 @@
 					return;
 				}
 
-				if (msg.type === 'not_found' || msg.type === 'full' ||
-					msg.type === 'busy' || msg.type === 'bad_room' ||
-					msg.type === 'rate_limited') {
+				// 满员往往是短暂状态（有人正在离开），先重试几次再判终态。
+				if (msg.type === 'full') {
+					if (fullRetries < 3) {
+						fullRetries++;
+						say('房间人数满了，正在重试（' + fullRetries + '/3）…');
+						return; // 不置 terminal，onclose 会照常重连
+					}
+					showFatal('full', msg.message);
+					return;
+				}
+
+				if (msg.type === 'not_found' || msg.type === 'busy' ||
+					msg.type === 'bad_room' || msg.type === 'rate_limited') {
 					showFatal(msg.type, msg.message);
 				}
 			};
@@ -593,6 +611,7 @@
 
 			ws.onerror = function () {
 				setConn(false, '连接异常');
+				say('同步服务没连上，视频可以照常播放，只是暂时不同步。', true);
 			};
 		}
 

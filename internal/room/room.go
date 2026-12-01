@@ -91,7 +91,7 @@ func (r *Room) Join(c *Client) (State, int, bool) {
 	}
 	r.members[c.ID] = c
 	r.touched = time.Now()
-	return r.state, len(r.members), true
+	return r.stateAtLocked(time.Now()), len(r.members), true
 }
 
 // Leave 移除连接，返回剩余人数。
@@ -121,7 +121,9 @@ func (r *Room) Apply(action string, t, rate float64, url string) State {
 	if t >= 0 {
 		r.state.Time = t
 	}
-	if rate > 0 {
+	// 上下界既是浏览器 video.playbackRate 的实际取值范围，也顺手挡掉 NaN——
+	// NaN 参与比较恒为 false，不写进去就保持原值。
+	if rate >= 0.25 && rate <= 4 {
 		r.state.Rate = rate
 	}
 	r.state.Updated = time.Now().UnixMilli()
@@ -161,7 +163,29 @@ func (r *Room) BroadcastExcept(env Envelope, except string) {
 func (r *Room) State() State {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.state
+	return r.stateAtLocked(time.Now())
+}
+
+// stateAtLocked 返回 now 时刻的状态快照。播放中按 (now-Updated)*Rate 向前推进 Time，
+// 并把 Updated 重置为 now —— 对外声称「这就是此刻」，客户端只剩 RTT 的误差。
+// 只在「补进度」的读路径上用；Apply 的返回值不能外推，否则广播时 RTT 会被算两遍。
+// 调用方必须已持锁（读锁或写锁均可），这里不再加锁。
+func (r *Room) stateAtLocked(now time.Time) State {
+	st := r.state
+	if st.Playing && st.Rate > 0 && st.Updated > 0 {
+		if d := now.Sub(time.UnixMilli(st.Updated)).Seconds(); d > 0 {
+			st.Time += d * st.Rate
+		}
+	}
+	st.Updated = now.UnixMilli()
+	return st
+}
+
+// StateAt 给测试与外部观察用：以调用方给定的时刻计算状态，自己加读锁。
+func (r *Room) StateAt(now time.Time) State {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.stateAtLocked(now)
 }
 
 // Snapshot 返回当前人数，用于外部观测。

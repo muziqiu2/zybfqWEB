@@ -84,12 +84,14 @@ func main() {
 	mux.HandleFunc("/ws", handleWS(hub, limiter, *trustProxy))
 	mux.Handle("/", withCache(http.FileServer(http.FS(sub)), buildETags(sub)))
 
-	// 中间件顺序：回源密钥 → Host 校验 → 访问日志 → 业务。
+	// 中间件顺序：安全头 → 回源密钥 → Host 校验 → 访问日志 → 业务。
 	// 密钥在最外层，伪造来源的请求连 Host 都不用看。
+	// 安全头再包一层，403 与 421 的响应也带得上。
 	var handler http.Handler = mux
 	handler = logRequests(handler, *trustProxy)
 	handler = guardHost(handler, *hosts)
 	handler = guardOrigin(handler, *originSecret)
+	handler = securityHeaders(handler)
 
 	srv := &http.Server{
 		Addr:              *addr,
@@ -124,14 +126,24 @@ func main() {
 	log.Print("已停止")
 }
 
-// healthz 给 Uptime Kuma 用：免认证、不缓存、只回一句 ok。
+// healthz 给 Uptime Kuma 用：免认证、不缓存。
+// 默认只回一句 ok，业务量（房间数、在线数、限流表规模）要带 ?detail=1 才给，
+// 免得任何人扫一下就能读出站点现在的负载。
 func healthz(hub *room.Hub, limiter *limit.Limiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rooms, online := hub.Stats()
-		ips, conns := limiter.Stats()
-
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+
+		if r.URL.Query().Get("detail") != "1" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":   true,
+				"time": time.Now().Format(time.RFC3339),
+			})
+			return
+		}
+
+		rooms, online := hub.Stats()
+		ips, conns := limiter.Stats()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,
 			"rooms":   rooms,
@@ -193,7 +205,15 @@ func handleWS(hub *room.Hub, limiter *limit.Limiter, trustProxy bool) http.Handl
 			}
 		}
 
-		client := &room.Client{ID: newID(), Send: make(chan []byte, 32)}
+		id := newID()
+		if id == "" {
+			// crypto/rand 拿不到熵时宁可拒绝这条连接，也不能退化成共用同一个 ID——
+			// 那样成员表里会互相覆盖，一个人走掉就把别人的连接也删了。
+			closeWith(conn, "busy", "服务暂时不可用，请稍后重试")
+			return
+		}
+
+		client := &room.Client{ID: id, Send: make(chan []byte, 32)}
 
 		state, count, ok := rm.Join(client)
 		if !ok {
@@ -246,6 +266,10 @@ func readPump(conn *websocket.Conn, rm *room.Room, client *room.Client) {
 		switch in.Type {
 		case "sync":
 			if !validAction(in.Action) {
+				continue
+			}
+			// 房间里任何人都能推 uri，不校验就等于允许把所有人切到 file:// 或内网地址。
+			if in.Action == "uri" && !validVideoURL(in.URL) {
 				continue
 			}
 			st := rm.Apply(in.Action, in.Time, in.Rate, in.URL)
@@ -337,7 +361,14 @@ func withCache(next http.Handler, tags map[string]string) http.Handler {
 		if strings.HasSuffix(key, "/") {
 			key += "index.html"
 		}
-		if t, ok := tags[key]; ok {
+		t, ok := tags[key]
+		// 以 / 结尾却没有 index.html 的目录，FileServer 会把里面的文件列成一张清单。
+		// /assets/、/vendor/ 就是这种目录，没必要把家底摊给访客看。
+		if strings.HasSuffix(p, "/") && !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if ok {
 			tag = t
 			w.Header().Set("ETag", t)
 		}
@@ -380,6 +411,17 @@ func etagMatches(header, tag string) bool {
 		}
 	}
 	return false
+}
+
+// securityHeaders 补几个基础安全头。HSTS 只能在 CDN 边缘配，源站是明文 HTTP，设了也不生效。
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func logRequests(next http.Handler, trustProxy bool) http.Handler {
@@ -510,6 +552,15 @@ func validAction(a string) bool {
 	return false
 }
 
+// validVideoURL 只放行 http(s) 直链。房间里任何人都能推 uri，
+// 不校验就等于允许把所有人切到 file:// 或内网地址。
+func validVideoURL(u string) bool {
+	if u == "" || len(u) > 2048 {
+		return false
+	}
+	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
+}
+
 func normalizeCode(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
 }
@@ -526,10 +577,12 @@ func validCode(s string) bool {
 	return true
 }
 
+// newID 生成连接 ID。拿不到随机数时返回空串，由调用方拒绝这条连接——
+// 退化成固定字符串会让所有连接同 ID，成员表互相覆盖。
 func newID() string {
 	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
-		return "anon"
+		return ""
 	}
 	return hex.EncodeToString(b)
 }

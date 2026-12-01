@@ -1,8 +1,10 @@
 package room
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCreateAssignsUniqueCode(t *testing.T) {
@@ -55,9 +57,12 @@ func TestMaxRooms(t *testing.T) {
 	h := NewHub()
 
 	// 直接把房间表填满到上限，验证不再分配。
+	// 用固定前缀加序号，而不是 randomCode()：两万个随机码在这个空间里
+	// 有近两成的概率撞车，撞一次就填不满两万个，测试会忽绿忽红。
+	// 「T」在码表内而「0」不在，所以这些键也绝不会和真随机码撞上。
 	h.mu.Lock()
 	for i := 0; i < MaxRooms; i++ {
-		h.rooms[randomCode()] = &Room{Code: "x", members: make(map[string]*Client)}
+		h.rooms[fmt.Sprintf("T%05d", i)] = &Room{Code: "x", members: make(map[string]*Client)}
 	}
 	h.mu.Unlock()
 
@@ -90,5 +95,62 @@ func TestSweepRemovesIdleEmptyRooms(t *testing.T) {
 
 	if _, err := h.Acquire(r.Code); err != ErrNoRoom {
 		t.Fatal("回收后应查不到房间")
+	}
+}
+
+// lastUpdated 读房间最后一次 Apply 的时间戳。测试里没有并发，仍然走锁，
+// 免得将来有人给状态加字段时这里变成数据竞争。
+func lastUpdated(r *Room) int64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.state.Updated
+}
+
+// 播放中补进度必须按经过的时间外推：前端只在 play/pause/seek/rate 发消息，
+// 播放期间完全静默，若只回「上次有人操作时」的进度，一小时后进房会被对到错误位置。
+func TestStateAtExtrapolatesWhilePlaying(t *testing.T) {
+	h := NewHub()
+	r, err := h.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.Apply("play", 10, 1, "http://x/a.mp4")
+
+	st := r.StateAt(time.UnixMilli(lastUpdated(r)).Add(30 * time.Second))
+	if st.Time < 39.5 || st.Time > 40.5 {
+		t.Fatalf("播放中 30 秒后进度应约为 40 秒，实际 %.3f", st.Time)
+	}
+}
+
+// 暂停时进度是静止的，外推会把人拖到片尾。
+func TestStateAtPausedDoesNotExtrapolate(t *testing.T) {
+	h := NewHub()
+	r, err := h.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.Apply("play", 10, 1, "http://x/a.mp4")
+	r.Apply("pause", 10, 1, "")
+
+	st := r.StateAt(time.UnixMilli(lastUpdated(r)).Add(30 * time.Second))
+	if st.Time < 9.5 || st.Time > 10.5 {
+		t.Fatalf("暂停后进度应仍约为 10 秒，实际 %.3f", st.Time)
+	}
+}
+
+// 倍速超出浏览器 video.playbackRate 的范围会把播放器写崩，服务端直接丢掉。
+func TestApplyRejectsOutOfRangeRate(t *testing.T) {
+	h := NewHub()
+	r, err := h.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.Apply("rate", 1, 100, "")
+
+	if got := r.State().Rate; got != 1 {
+		t.Fatalf("超范围的倍速应被忽略，实际 %v", got)
 	}
 }

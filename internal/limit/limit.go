@@ -52,7 +52,7 @@ func (l *Limiter) Acquire(ip string) bool {
 
 	n, seen := l.conns[ip]
 	if !seen && len(l.conns) >= maxEntries {
-		return false
+		l.evictLocked()
 	}
 
 	if l.maxConns > 0 && n >= l.maxConns {
@@ -61,6 +61,23 @@ func (l *Limiter) Acquire(ip string) bool {
 
 	l.conns[ip] = n + 1
 	return true
+}
+
+// evictLocked 在表满时腾出一格。原先这里是直接拒绝新来源，
+// 等于让刷表的人把全站新用户挡在门外。
+// 优先删计数为 0 的僵尸条目，实在没有就随便删一个——被删的来源
+// 只是丢了一次限流记账，比让所有人都进不来代价小得多。
+func (l *Limiter) evictLocked() {
+	for k, n := range l.conns {
+		if n == 0 {
+			delete(l.conns, k)
+			return
+		}
+	}
+	for k := range l.conns {
+		delete(l.conns, k)
+		return
+	}
 }
 
 // Release 归还一条并发连接。
@@ -92,6 +109,14 @@ func (l *Limiter) AllowBuild(ip string) bool {
 
 	now := time.Now()
 	cutoff := now.Add(-l.window)
+
+	// 建房表同样不能被灌满：满了就挤掉一个旧来源，而不是让新来源永远建不了房。
+	if _, ok := l.builds[ip]; !ok && len(l.builds) >= maxEntries {
+		for k := range l.builds {
+			delete(l.builds, k)
+			break
+		}
+	}
 
 	kept := l.builds[ip][:0]
 	for _, t := range l.builds[ip] {

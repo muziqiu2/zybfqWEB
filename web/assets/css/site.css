@@ -1191,11 +1191,13 @@ body.app .hint-line.err {
 		gap: 10px;
 	}
 
-	.empty-state p {
+	/* 只压输入卡片：错误卡片 #fatal 的原因说明正是横屏时唯一能看到的解释。
+	   同理，写进 .hint-line.err 的错误文案也不能跟着藏起来。 */
+	#empty p {
 		display: none;
 	}
 
-	.hint-line {
+	.hint-line:not(.err) {
 		display: none;
 	}
 }
