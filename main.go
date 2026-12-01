@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -36,6 +37,13 @@ import (
 
 //go:embed web
 var webFS embed.FS
+
+//go:embed VERSION
+var versionFile string
+
+// version 的唯一真相源是仓库根目录的 VERSION 文件：改版本号只动那一个文件，
+// 二进制、/healthz、启动日志三处自动跟着走，不会出现「代码说 3.0、页面说 3.1」。
+var version = strings.TrimSpace(versionFile)
 
 const (
 	writeWait  = 10 * time.Second
@@ -58,7 +66,13 @@ func main() {
 	originSecret := flag.String("origin-secret", envOr("ORIGIN_SECRET", ""), "回源密钥：要求请求带 X-Origin-Secret，挡住绕过 CDN 直连源站，留空不校验")
 	maxConns := flag.Int("max-conns-per-ip", envInt("MAX_CONNS_PER_IP", 24), "单个 IP 并发连接上限，0 表示不限")
 	maxBuilds := flag.Int("max-builds-per-ip", envInt("MAX_BUILDS_PER_IP", 6), "单个 IP 每分钟新建房间数上限，0 表示不限")
+	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -102,7 +116,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("自由播放器已启动，监听 %s（明文 HTTP，TLS 由 CDN 边缘终止）", *addr)
+		log.Printf("自由播放器 v%s 已启动，监听 %s（明文 HTTP，TLS 由 CDN 边缘终止）", version, *addr)
 		if *hosts != "" {
 			log.Printf("只接受 Host: %s", *hosts)
 		}
@@ -139,8 +153,9 @@ func healthz(hub *room.Hub, limiter *limit.Limiter) http.HandlerFunc {
 		// 伪造一个 127.0.0.1 就能把统计读走。
 		if r.URL.Query().Get("detail") != "1" || !isLoopback(r.RemoteAddr) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":   true,
-				"time": time.Now().Format(time.RFC3339),
+				"ok":      true,
+				"version": version,
+				"time":    time.Now().Format(time.RFC3339),
 			})
 			return
 		}
@@ -149,6 +164,7 @@ func healthz(hub *room.Hub, limiter *limit.Limiter) http.HandlerFunc {
 		ips, conns := limiter.Stats()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,
+			"version": version,
 			"rooms":   rooms,
 			"online":  online,
 			"ips":     ips,

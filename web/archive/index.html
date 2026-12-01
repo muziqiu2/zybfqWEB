@@ -121,41 +121,24 @@
 		</div>
 	</section>
 
-	<section class="section">
-		<div class="container" style="max-width:780px">
+	<section class="section" id="changelog">
+		<div class="container" style="max-width:820px">
 			<div class="section-head">
 				<span class="eyebrow">03 · 版本</span>
-				<h2>两次出发的更新日志</h2>
-				<p>2024 年 3 月停在 2.1.1，2026 年 11 月以 3.0 重新开始。</p>
+				<h2>版本日志</h2>
+				<p>2024 年 3 月停在 2.1.1，2026 年 11 月以 3.0.0 重新开始。此后每次更新都记在这里。</p>
 			</div>
 
-			<div class="timeline">
-				<div class="log-row now">
-					<div class="ver">3.0<span class="tag">现在</span></div>
-					<p class="date">2026-11-30</p>
-					<p class="what">服务端用 Go 重写，前端全部重做。八位房间码、播放 / 暂停 / 拖动 / 倍速四类同步、单文件部署。视频仍由浏览器直连，服务端只传几个数字。</p>
-				</div>
-				<div class="log-row final">
-					<div class="ver">2.1.1<span class="tag tag-old">旧终点</span></div>
-					<p class="date">2024-03-28</p>
-					<p class="what">修复软件版按键溢出；修复网页版部分浏览器无法横屏。</p>
-				</div>
-				<div class="log-row">
-					<div class="ver">2.1.0</div>
-					<p class="date">2024-02-06</p>
-					<p class="what">修复 M3U8 视频无法播放的问题；网站与软件重构；支持插件一键分享。</p>
-				</div>
-				<div class="log-row">
-					<div class="ver">2.0.6</div>
-					<p class="date">2024-01-01</p>
-					<p class="what">优化播放器逻辑与加载速度，降低播放失败概率。</p>
-				</div>
-				<div class="log-row">
-					<div class="ver">2.0.5</div>
-					<p class="date">2023-12-26</p>
-					<p class="what">增加视频支持格式；优化软件版横屏样式。</p>
-				</div>
+			<div class="rel-bar">
+				<span class="rel-now">当前版本 <b id="rel-current">3.1.0</b></span>
+				<span class="rel-rule"><code>主.次.修</code> —— 大版本是重写换代，中版本加功能，小版本修问题、做加固</span>
 			</div>
+
+			<div class="rel-list" id="rel-list" hidden></div>
+
+			<noscript>
+				<p class="rel-fallback">版本记录由脚本渲染，开启 JavaScript 才能看到完整列表。</p>
+			</noscript>
 		</div>
 	</section>
 
@@ -215,6 +198,136 @@
 
 	<script>
 		document.getElementById('year').textContent = new Date().getFullYear();
+	</script>
+
+	<script>
+		// 版本日志的数据源。以后加一个版本，只需要在这里的数组头部插一个对象。
+		// notes 的每一条是 [类型, 说明]，类型决定标签颜色：
+		// add 新增 / fix 修复 / sec 加固 / chg 变更 / del 移除。
+		(function () {
+			var releases = [
+				{
+					v: '3.1.0', d: '2026-12-01', notes: [
+						['add', '沿革页加入版本日志。往后每次更新都记在这里，不再只剩「现在」和「旧终点」两头。'],
+						['chg', '空房间的回收时间由两小时缩短到半小时，没人进来的房间码能更快释放。'],
+						['add', '版本号写进 /healthz 与启动日志，命令行加 -version 也能查到当前运行的版本。']
+					]
+				},
+				{
+					v: '3.0.2', d: '2026-12-01', notes: [
+						['sec', '房间码从六位扩到八位，组合数扩大约一千倍；连续猜错三十次会被暂时拦下。'],
+						['chg', '邀请链接里的房间码移到 # 之后，不再进入 CDN 访问日志，也不会随站外链接作为来源地址外发。'],
+						['add', '页脚补上 ICP 备案号与公安备案号。'],
+						['add', '播放器页补一行侵权与问题联系方式。'],
+						['fix', 'iPhone 横屏时刘海压住顶栏与底部的问题。']
+					]
+				},
+				{
+					v: '3.0.1', d: '2026-12-01', notes: [
+						['fix', '中途进房进度对不齐：以前超过一分钟就按错误位置对齐，现在按服务端当前时刻推算。'],
+						['fix', '手机横屏时播放失败的提示被隐藏，只剩一块黑屏。'],
+						['fix', '同步服务没连上时，贴链接的输入框根本不显示。'],
+						['sec', '房间里推送的视频地址只接受 http(s)，挡住 file:// 与脚本伪协议。'],
+						['sec', '关闭目录浏览，补三个安全响应头，健康检查不再对外暴露业务量。'],
+						['fix', '限流按 CDN 节点出口计算，同一节点下的用户会互相挤占；改为按真实用户 IP。']
+					]
+				},
+				{
+					v: '3.0.0', d: '2026-11-30', notes: [
+						['chg', '服务端用 Go 重写，前端全部重做，打包成单个可执行文件。'],
+						['add', '六位房间码，播放 / 暂停 / 拖动 / 倍速四类操作真正同步。'],
+						['chg', '视频仍由浏览器直连源站，服务端只传「第几秒、播没播、几倍速」几个数字。']
+					]
+				},
+				{
+					v: '2.1.1', d: '2024-03-28', tag: '旧终点', notes: [
+						['fix', '软件版按键溢出；网页版部分浏览器无法横屏。']
+					]
+				},
+				{
+					v: '2.1.0', d: '2024-02-06', notes: [
+						['fix', 'M3U8 视频无法播放的问题。'],
+						['chg', '网站与软件重构。'],
+						['add', '支持插件一键分享。']
+					]
+				},
+				{
+					v: '2.0.6', d: '2024-01-01', notes: [
+						['chg', '优化播放器逻辑与加载速度，降低播放失败概率。']
+					]
+				},
+				{
+					v: '2.0.5', d: '2023-12-26', notes: [
+						['add', '增加视频支持格式。'],
+						['chg', '优化软件版横屏样式。']
+					]
+				}
+			];
+
+			var LABEL = { add: '新增', fix: '修复', sec: '加固', chg: '变更', del: '移除' };
+			var list = document.getElementById('rel-list');
+			if (!list) return;
+
+			document.getElementById('rel-current').textContent = releases[0].v;
+
+			// 按「主.次」切组。数据本身是倒序的，所以组也是新的在前。
+			var groups = [];
+			var lastKey = '';
+			releases.forEach(function (rel) {
+				var p = rel.v.split('.');
+				var key = p[0] + '.' + p[1];
+				if (key !== lastKey) {
+					groups.push({ key: key, items: [] });
+					lastKey = key;
+				}
+				groups[groups.length - 1].items.push(rel);
+			});
+
+			function el(tag, cls, text) {
+				var node = document.createElement(tag);
+				if (cls) node.className = cls;
+				if (text) node.textContent = text;
+				return node;
+			}
+
+			groups.forEach(function (group, gi) {
+				var box = document.createElement('details');
+				box.className = 'rel-group';
+				if (gi === 0) box.open = true;   // 只展开最近一组，历史默认收起
+
+				var sum = document.createElement('summary');
+				sum.appendChild(el('span', 'rel-series', group.key + '.x'));
+				sum.appendChild(el('span', 'rel-meta', group.items.length + ' 个版本 · 最新 ' + group.items[0].d));
+				box.appendChild(sum);
+
+				group.items.forEach(function (rel) {
+					var item = el('article', 'rel-item');
+
+					var head = el('div', 'rel-head');
+					head.appendChild(el('span', 'rel-ver', rel.v));
+					var date = el('time', 'rel-date', rel.d);
+					date.setAttribute('datetime', rel.d);
+					head.appendChild(date);
+					if (rel.v === releases[0].v) head.appendChild(el('span', 'tag', '现在'));
+					else if (rel.tag) head.appendChild(el('span', 'tag tag-old', rel.tag));
+					item.appendChild(head);
+
+					var ul = el('ul', 'rel-notes');
+					rel.notes.forEach(function (note) {
+						var li = document.createElement('li');
+						li.appendChild(el('span', 'rel-tag t-' + note[0], LABEL[note[0]] || note[0]));
+						li.appendChild(el('span', '', note[1]));
+						ul.appendChild(li);
+					});
+					item.appendChild(ul);
+					box.appendChild(item);
+				});
+
+				list.appendChild(box);
+			});
+
+			list.hidden = false;
+		})();
 	</script>
 </body>
 </html>

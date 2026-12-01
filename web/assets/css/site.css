@@ -1499,58 +1499,185 @@ body.app .legal-line[hidden] {
    归档页
    ========================================================================== */
 
-.timeline {
-	position: relative;
-	padding-left: 26px;
-	border-left: 1px solid var(--line);
-	margin-top: 8px;
+/* 版本日志
+   按「主.次」分组折叠，最新的组默认展开。以前是一条时间线平铺，
+   版本一多就是一面墙；分组之后页面长度只随组数增长，不随版本数。 */
+
+.rel-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px 18px;
+	margin: 22px 0 26px;
+	padding: 13px 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: var(--panel-min);
 }
 
-.log-row {
-	position: relative;
-	padding: 16px 0 16px 6px;
+.rel-now {
+	font-family: var(--mono);
+	font-size: 0.8rem;
+	color: var(--text-3);
 }
 
-.log-row::before {
-	content: '';
-	position: absolute;
-	left: -31px;
-	top: 24px;
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--bg);
-	border: 1px solid var(--line-3);
+.rel-now b {
+	font-weight: 600;
+	color: var(--text);
 }
 
-.log-row.now::before {
-	background: var(--brand);
-	border-color: var(--brand);
-	box-shadow: 0 0 0 4px var(--brand-glow);
+.rel-rule {
+	font-size: 0.78rem;
+	color: var(--text-3);
+	line-height: 1.6;
 }
 
-.log-row .ver {
+.rel-rule code {
+	font-family: var(--mono);
+	font-size: 0.95em;
+	color: var(--text-2);
+}
+
+.rel-group {
+	border-top: 1px solid var(--line);
+}
+
+.rel-group:last-child {
+	border-bottom: 1px solid var(--line);
+}
+
+.rel-group > summary {
 	display: flex;
 	align-items: baseline;
+	gap: 12px;
+	padding: 15px 2px;
+	list-style: none;
+	cursor: pointer;
+}
+
+.rel-group > summary::-webkit-details-marker {
+	display: none;
+}
+
+/* 收起时箭头朝右，展开时朝下 */
+.rel-group > summary::after {
+	content: '';
+	flex: none;
+	width: 6px;
+	height: 6px;
+	margin-left: auto;
+	margin-bottom: 2px;
+	border-right: 1.5px solid var(--text-3);
+	border-bottom: 1.5px solid var(--text-3);
+	transform: rotate(-45deg);
+	transition: transform 0.18s ease;
+}
+
+.rel-group[open] > summary::after {
+	transform: rotate(45deg);
+}
+
+.rel-group > summary:hover .rel-series {
+	color: var(--brand-text);
+}
+
+.rel-series {
+	font-family: var(--mono);
+	font-size: 0.95rem;
+	font-weight: 600;
+	color: var(--text);
+}
+
+.rel-meta {
+	font-size: 0.78rem;
+	color: var(--text-3);
+}
+
+.rel-item {
+	padding: 2px 2px 22px 2px;
+}
+
+.rel-head {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
 	gap: 10px;
+}
+
+.rel-ver {
 	font-family: var(--mono);
 	font-size: 0.86rem;
 	font-weight: 600;
 	color: var(--text);
 }
 
-.log-row .date {
-	margin: 4px 0 0;
+.rel-date {
 	font-family: var(--mono);
 	font-size: 0.74rem;
 	color: var(--text-3);
 }
 
-.log-row .what {
-	margin: 8px 0 0;
-	font-size: 0.9rem;
+.rel-notes {
+	margin: 10px 0 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: 8px;
+}
+
+/* 标签栏固定宽度，正文左对齐，扫读时不用逐行找起点 */
+.rel-notes li {
+	display: grid;
+	grid-template-columns: 3.2em 1fr;
+	gap: 10px;
+	align-items: start;
+	font-size: 0.88rem;
+	line-height: 1.68;
 	color: var(--text-2);
-	line-height: 1.72;
+}
+
+.rel-tag {
+	font-family: var(--mono);
+	font-size: 0.68rem;
+	line-height: 1.75;
+	text-align: center;
+	border: 1px solid var(--line-2);
+	border-radius: 4px;
+	background: var(--panel);
+	color: var(--text-3);
+}
+
+/* 类型只改文字色，边框统一，两种主题下都不会花 */
+.rel-tag.t-add {
+	color: var(--ok);
+}
+
+.rel-tag.t-fix {
+	color: var(--brand-text);
+}
+
+.rel-tag.t-sec {
+	color: var(--warn);
+}
+
+.rel-tag.t-del {
+	color: var(--err);
+}
+
+.rel-fallback {
+	font-size: 0.85rem;
+	color: var(--text-3);
+}
+
+@media (max-width: 560px) {
+	.rel-meta {
+		display: none;
+	}
+
+	.rel-notes li {
+		grid-template-columns: 3em 1fr;
+		gap: 8px;
+	}
 }
 
 .tag {

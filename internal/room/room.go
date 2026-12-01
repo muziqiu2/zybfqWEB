@@ -15,7 +15,8 @@ const (
 	MaxMembers = 8
 
 	// IdleTTL 空房间保留多久后回收，避免房间码被无限占用。
-	IdleTTL = 2 * time.Hour
+	// 半小时足够覆盖「先建好房、再去找片子」的间隔；再长就只是堆无用房间。
+	IdleTTL = 30 * time.Minute
 
 	// SweepEvery 清理空房间的间隔。
 	SweepEvery = 5 * time.Minute
