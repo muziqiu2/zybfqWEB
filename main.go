@@ -198,11 +198,21 @@ func handleWS(hub *room.Hub, limiter *limit.Limiter, trustProxy bool) http.Handl
 			// 加入房间：必须已存在。以前这里是不存在就新建，
 			// 结果对方把房间码打错一位，就会静悄悄进一个空房，两边互相以为被放鸽子。
 			if !validCode(code) {
-				closeWith(conn, "bad_room", "房间码是 6 位字母或数字")
+				closeWith(conn, "bad_room", "房间码是 8 位字母或数字")
 				return
 			}
+
+			// 加入也要限流：房间码就是访问凭证，不限的话可以被拿来穷举。
+			// 只统计「加入失败」——正常进别人已经开好的房间不该被这条拦住。
+			// 位置放在格式校验之后：格式错的请求压根没查房间表，不算尝试。
+			if limiter.JoinBlocked(ip) {
+				closeWith(conn, "rate_limited", "尝试次数太多了，等一分钟再试")
+				return
+			}
+
 			rm, err = hub.Acquire(code)
 			if err != nil {
+				limiter.MarkJoinFail(ip)
 				closeWith(conn, "not_found", err.Error())
 				return
 			}
@@ -575,8 +585,12 @@ func normalizeCode(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
 }
 
+// validCode 校验房间码形态：恰好 8 位，且只含字母数字。
+// 长度必须是精确的 8——房间码是唯一凭证，放宽长度等于把短码的弱空间并进来。
+// 字符集这里仍按 A-Z0-9 收，比随机码用的 32 字符表宽，
+// 是为了让「大小写混着发过来」的旧链接也能走到查表那一步，由 not_found 给出明确提示。
 func validCode(s string) bool {
-	if len(s) < 4 || len(s) > 6 {
+	if len(s) != 8 {
 		return false
 	}
 	for _, c := range s {

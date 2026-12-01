@@ -16,8 +16,8 @@ func TestCreateAssignsUniqueCode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("第 %d 次创建失败: %v", i, err)
 		}
-		if len(r.Code) != 6 {
-			t.Fatalf("房间码长度应为 6，实际 %q", r.Code)
+		if len(r.Code) != 8 {
+			t.Fatalf("房间码长度应为 8，实际 %q", r.Code)
 		}
 		if seen[r.Code] {
 			t.Fatalf("房间码重复: %s", r.Code)
@@ -32,10 +32,31 @@ func TestCreateAssignsUniqueCode(t *testing.T) {
 	}
 }
 
+// 房间码升到八位之后，长度与字符表都得守住：
+// 八位是「凭证强度」的来源，短一位就把枚举空间砍掉 32 倍。
+// validCode 在 main 包里，这里用等价的断言：长度恰好 8、每个字符都在码表内。
+func TestCreateCodeIsEightCharsFromAlphabet(t *testing.T) {
+	h := NewHub()
+
+	r, err := h.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(r.Code) != 8 {
+		t.Fatalf("房间码应为 8 位，实际 %q（%d 位）", r.Code, len(r.Code))
+	}
+	for i, c := range r.Code {
+		if !strings.ContainsRune(codeAlphabet, c) {
+			t.Fatalf("房间码第 %d 位 %q 不在码表内：%q", i, c, r.Code)
+		}
+	}
+}
+
 func TestAcquireRequiresExistingRoom(t *testing.T) {
 	h := NewHub()
 
-	if _, err := h.Acquire("AAAAAA"); err != ErrNoRoom {
+	if _, err := h.Acquire("AAAAAAAA"); err != ErrNoRoom {
 		t.Fatalf("不在的房间应返回 ErrNoRoom，实际 %v", err)
 	}
 
@@ -57,8 +78,8 @@ func TestMaxRooms(t *testing.T) {
 	h := NewHub()
 
 	// 直接把房间表填满到上限，验证不再分配。
-	// 用固定前缀加序号，而不是 randomCode()：两万个随机码在这个空间里
-	// 有近两成的概率撞车，撞一次就填不满两万个，测试会忽绿忽红。
+	// 用固定前缀加序号而不是 randomCode()：填表过程必须是确定性的，
+	// 不能依赖随机码不撞车（八位下几乎不会撞，但测试不该赌概率）。
 	// 「T」在码表内而「0」不在，所以这些键也绝不会和真随机码撞上。
 	h.mu.Lock()
 	for i := 0; i < MaxRooms; i++ {

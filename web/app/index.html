@@ -84,6 +84,8 @@
 				把这条网址发给她（他），对方打开就是同一个房间。暂停、拖动、倍速都会同步，谁操作都算数。
 			</p>
 
+			<p class="legal-line" id="legal">本站不托管任何视频 · 侵权或问题请联系 <a href="mailto:jyyg@vip.qq.com">jyyg@vip.qq.com</a></p>
+
 		</div>
 
 	</main>
@@ -94,8 +96,11 @@
 	(function () {
 		'use strict';
 
+		// 房间码优先从 hash 读：hash 不会随请求发给服务器，不进 CDN 访问日志，
+		// 也不会作为 Referer 外发。query 里那份只是为了兼容改版前发出去的旧链接。
 		var params = new URLSearchParams(location.search);
-		var roomCode = (params.get('r') || '').trim().toUpperCase();
+		var hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+		var roomCode = (hashParams.get('r') || params.get('r') || '').trim().toUpperCase();
 		var videoUrl = (params.get('v') || '').trim();
 
 		var $code = document.getElementById('code');
@@ -113,6 +118,7 @@
 		var $col = document.getElementById('col');
 		var $wrap = document.getElementById('wrap');
 		var $foot = document.querySelector('.app-foot');
+		var $legal = document.getElementById('legal');
 
 		// 视频按 16:9 塞进可用区域：宽、高都要放得下，取小的那个。
 		// 列宽设成视频宽，底部信息与提示行就跟着等宽贴在画面下面，
@@ -139,9 +145,13 @@
 
 			var w = maxW;
 			for (var i = 0; i < 3; i++) {
-				var chrome = ($foot ? $foot.offsetHeight : 0)
-					+ ($hint.hidden ? 0 : $hint.offsetHeight)
-					+ gap * ($hint.hidden ? 1 : 2);
+				// 画面下面每一行的高度都要从可用高度里扣掉，否则视频会压到它上面。
+				// 行间距按「实际可见的行数 - 1」算，避免隐藏某一行之后还白扣一段 gap。
+				var footH = ($foot && !$foot.hidden) ? $foot.offsetHeight : 0;
+				var hintH = $hint.hidden ? 0 : $hint.offsetHeight;
+				var legalH = ($legal && !$legal.hidden) ? $legal.offsetHeight : 0;
+				var rows = 1 + (footH ? 1 : 0) + (hintH ? 1 : 0) + (legalH ? 1 : 0);
+				var chrome = footH + hintH + legalH + gap * (rows - 1);
 				var availH = Math.max(140, maxH - chrome);
 				var next = Math.min(maxW, availH * 16 / 9);
 				if (Math.abs(next - w) < 1) break;
@@ -500,7 +510,7 @@
 				not_found: '这个房间码没有对应的房间。可能已经过期（空房间两小时后回收），也可能是链接被截断了。',
 				full: '这个房间已经满员了，最多 8 个人。',
 				busy: '服务器上的房间数量到上限了，等一会儿再开。',
-				bad_room: '房间码是 6 位字母或数字，检查一下链接有没有被截断。',
+				bad_room: '房间码是 8 位字母或数字，检查一下链接有没有被截断。',
 				rate_limited: message || '同一个网络开的连接或建的房间太多了，等一分钟再试。'
 			};
 
@@ -519,6 +529,8 @@
 			if ($foot) $foot.hidden = true;
 			var hint = document.getElementById('hint');
 			if (hint) hint.hidden = true;
+			// 法务那一行和错误卡片说的是同一件事的两种说法，同时出现只会挤占卡片。
+			if ($legal) $legal.hidden = true;
 			var resync = document.getElementById('resync');
 			if (resync) resync.hidden = true;
 
@@ -556,15 +568,19 @@
 				if (msg.type === 'welcome') {
 					selfId = msg.self;
 
-					// 服务端分配的房间码写回地址栏，之后刷新和分享都用它
+					// 服务端分配的房间码写回地址栏，之后刷新和分享都用它。
+					// 写进 hash 而不是 query：房间码是访问凭证，放在 query 里会进
+					// 边缘节点的访问日志，也会随 Referer 一起发给外链网站；
+					// 浏览器不会把 hash 发给服务器，等于从链路上抹掉了这一段。
 					if (msg.room && msg.room !== roomCode) {
 						roomCode = msg.room;
 						isCreator = false;
 						$code.textContent = roomCode;
 
 						var u = new URL(location.href);
-						u.searchParams.set('r', roomCode);
-						history.replaceState(null, '', u);
+						u.searchParams.delete('r');
+						u.hash = 'r=' + roomCode;
+						history.replaceState(null, '', u.pathname + u.search + u.hash);
 					}
 
 					setCount(msg.count);
@@ -616,7 +632,11 @@
 		}
 
 		document.getElementById('copy').addEventListener('click', function () {
-			var link = location.href;
+			// 只拼「站点 + 路径 + 房间码」：整条 location.href 会把 ?v= 里的片源地址
+			// 一起发出去，等于把「我在看什么」也送给了对方，没必要。
+			var link = roomCode
+				? location.origin + location.pathname + '#r=' + roomCode
+				: location.href;
 			var btn = this;
 			// 小屏只留图标，所以要改 span，不能直接改按钮文本，否则图标会被冲掉
 			var label = btn.querySelector('.label') || btn;

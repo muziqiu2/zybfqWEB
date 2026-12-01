@@ -810,6 +810,29 @@ button {
 	line-height: 1.9;
 }
 
+/* 备案信息：字号与颜色跟页脚其它小字同一档，只多留 6px 上边距把它和链接行分开。
+   链接本身不带下划线（全局 a 已经如此），hover 时走品牌色，跟站内其它文字链接一个逻辑。
+   选择器带上 .footer 前缀，才压得住上面 `.footer p { margin: 0 }` 的优先级。 */
+.footer .footer-icp {
+	margin-top: 6px;
+	font-size: 0.8rem;
+	color: var(--text-3);
+}
+
+.footer .footer-icp a:not(.btn) {
+	color: var(--text-2);
+	text-decoration: none;
+}
+
+.footer .footer-icp a:not(.btn):hover {
+	color: var(--brand-text);
+}
+
+.footer .footer-icp span {
+	margin: 0 6px;
+	color: var(--text-3);
+}
+
 /* ==========================================================================
    播放器页
    ========================================================================== */
@@ -829,6 +852,10 @@ body.app {
 	align-items: center;
 	gap: 14px;
 	padding: 0 16px;
+	/* viewport-fit=cover 之后，横屏刘海/圆角会盖住顶栏两端。
+	   max() 保证常规情况下仍是原来的 16px，只在安全区更宽时才让出去。 */
+	padding-left: max(16px, env(safe-area-inset-left, 0px));
+	padding-right: max(16px, env(safe-area-inset-right, 0px));
 	border-bottom: 1px solid var(--line);
 	background: var(--nav-bg-strong);
 }
@@ -1102,6 +1129,32 @@ body.app .hint-line.err {
 	color: var(--err);
 }
 
+/* 法务/联系方式一行。放在提示行下面，字号比提示行再小一档：
+   权利人从播放器页进来时，这是唯一能看到投诉入口的地方，得一直在但别抢戏。
+   padding-bottom 兜住 iPhone 底部那条 Home 指示条，免得文字压在上面。 */
+.legal-line {
+	width: 100%;
+	margin: 0;
+	font-size: 0.75rem;
+	color: var(--text-3);
+	text-align: center;
+	line-height: 1.6;
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+body.app .legal-line[hidden] {
+	display: none;
+}
+
+.legal-line a {
+	color: var(--text-2);
+	transition: color 0.16s ease;
+}
+
+.legal-line a:hover {
+	color: var(--brand-text);
+}
+
 .btn .ico {
 	width: 15px;
 	height: 15px;
@@ -1124,6 +1177,8 @@ body.app .hint-line.err {
 	.app-bar {
 		gap: 6px;
 		padding: 0 10px;
+		padding-left: max(10px, env(safe-area-inset-left, 0px));
+		padding-right: max(10px, env(safe-area-inset-right, 0px));
 	}
 
 	.app-bar .logo span {

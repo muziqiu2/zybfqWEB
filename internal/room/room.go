@@ -22,11 +22,15 @@ const (
 
 	// MaxRooms 全局房间数上限。房间只在内存里，若不设上限，
 	// 有人脚本刷房间码就能在回收窗口内把内存吃光。两万个房间约 6 MB，足够用。
+	//
+	// 房间码空间是 32^8 ≈ 1.1e12，两万个房间只占其中约 1.8e-8，
+	// 所以随机生成撞车的概率可以忽略，上限纯粹是为了兜住内存。
 	MaxRooms = 20000
 )
 
 // codeAlphabet 去掉了 I、O、0、1 这些容易看错的字符，剩 32 个。
 // 32 能整除 256，所以取模不会引入偏差。
+// 表长必须是 2 的幂，randomCode 的「无损取模」全靠这一点。
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 var (
@@ -205,14 +209,15 @@ func NewHub() *Hub {
 	return &Hub{rooms: make(map[string]*Room)}
 }
 
-// randomCode 生成一个六位房间码。用 crypto/rand 而不是 math/rand：
+// randomCode 生成一个八位房间码。用 crypto/rand 而不是 math/rand：
 // 房间码是唯一的访问凭证，可预测的随机数等于没有门锁。
+// 八位、32 字符表给出 32^8 ≈ 1.1e12 种组合，暴力枚举 60 次/分钟要跑上千年。
 func randomCode() string {
-	var buf [6]byte
+	var buf [8]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return ""
 	}
-	out := make([]byte, 6)
+	out := make([]byte, 8)
 	for i, b := range buf {
 		out[i] = codeAlphabet[int(b)%len(codeAlphabet)]
 	}
@@ -229,7 +234,7 @@ func (h *Hub) Create() (*Room, error) {
 		return nil, ErrTooManyRooms
 	}
 
-	// 十亿量级的空间里连撞十六次，只可能是房间已经堆满了。
+	// 万亿量级的空间里连撞十六次，只可能是房间已经堆满了。
 	for i := 0; i < 16; i++ {
 		code := randomCode()
 		if code == "" {
