@@ -8,6 +8,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -49,6 +50,9 @@ const (
 	writeWait  = 10 * time.Second
 	pongWait   = 60 * time.Second
 	pingPeriod = 25 * time.Second
+
+	// legacyCSSToSite 是旧站样式表路径，收到就 301 到现用的 site.css。
+	legacyCSSToSite = "/assets/css/main.css"
 )
 
 // CheckOrigin 一律放行：这个服务没有登录态，房间码本身就是凭证，
@@ -385,6 +389,16 @@ func withCache(next http.Handler, tags map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 
+		// 停运前的旧站引用的样式表叫 main.css，11-30 重构时改名成 site.css。
+		// 但仍有外部页面按绝对地址引这份旧文件，而且那些来源从不加载本站页面：
+		// 2026-12-13 盘点，十二天里 /assets/css/main.css 被请求两万五千次（占总请求七成），
+		// 全部 404，广东移动段占了绝大多数。给一个带缓存的 301，把这份无谓回源收掉。
+		if p == legacyCSSToSite {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			http.Redirect(w, r, "/assets/css/site.css", http.StatusMovedPermanently)
+			return
+		}
+
 		var tag string
 		key := p
 		if strings.HasSuffix(key, "/") {
@@ -453,15 +467,85 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// statusRecorder 记下状态码与响应字节数，仅供访问日志用。
+// 它持有原 writer，所以 WebSocket 需要的 Hijack 必须照原样转发下去。
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	size   int64
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	n, err := s.ResponseWriter.Write(b)
+	s.size += int64(n)
+	return n, err
+}
+
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("底层写入器不支持 Hijack")
+	}
+	return h.Hijack()
+}
+
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// logRequests 记一行访问日志：来源、方法、路径、状态码、字节数、耗时、Host 与来源页。
+//
+// 原来只有「谁在什么时候要了什么」，没有状态码也没有来源页。2026-12-13 盘点时，
+// 两万五千次 main.css 请求分不清是 404 还是 200，只能靠「该 IP 有没有请求过 /」去反推；
+// 想找引用方也无从下手。补上这两个字段，下次同样的现象一眼能定位。
 func logRequests(next http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// WebSocket 升级后不必再记，省得日志被长连接刷屏。
-		if r.URL.Path != "/ws" && r.URL.Path != "/healthz" {
-			// 记下回源 Host：套 CDN 后要靠它判断 -host 该填什么。
-			log.Printf("%s %s %s host=%s", clientIP(r, trustProxy), r.Method, r.URL.Path, r.Host)
+		// WebSocket 升级后不必再记，省得日志被长连接刷屏；健康检查也一样。
+		// 这两条不包 ResponseWriter，免得给升级路径增加一层转发风险。
+		if r.URL.Path == "/ws" || r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
 		}
-		next.ServeHTTP(w, r)
+
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		log.Printf("%s %s %s %d %dB %dms host=%s ref=%s",
+			clientIP(r, trustProxy), r.Method, r.URL.Path,
+			status, rec.size, time.Since(start).Milliseconds(),
+			r.Host, shortReferer(r.Referer()))
 	})
+}
+
+// shortReferer 把来源页压到一行能装下的长度：只在排查「谁引用了本站资源」时有用，
+// 完整 URL 可能几百字符，一条日志撑成三行反而不好读。
+func shortReferer(ref string) string {
+	if ref == "" {
+		return "-"
+	}
+	if len(ref) > 120 {
+		return ref[:120]
+	}
+	return ref
 }
 
 // guardOrigin 校验回源密钥。
